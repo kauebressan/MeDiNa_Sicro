@@ -12,6 +12,7 @@ DNIT. Dele são importadas as planilhas:
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import sqlite3
 import tempfile
@@ -66,8 +67,12 @@ MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho",
          "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
 
 RAIZ = Path(__file__).resolve().parent.parent
-DIR_DADOS = RAIZ / "dados"
+# No Vercel o disco do projeto é somente leitura: dados baixados vão para /tmp.
+DIR_DADOS = Path(os.environ.get("PAVCUSTO_DADOS")
+                 or ("/tmp/pavcusto" if os.environ.get("VERCEL") else RAIZ / "dados"))
 DB_PADRAO = DIR_DADOS / "sicro.db"
+# Bancos embutidos no deploy (um arquivo .db por referência, gerado com `exportar-web`).
+DIR_EMBUTIDOS = RAIZ / "dados_web"
 
 ASSINATURA_7Z = b"7z\xbc\xaf\x27\x1c"
 
@@ -158,7 +163,8 @@ def baixar(uf: str, ano: int, mes: int, url: str | None = None, destino: Path | 
     destino.mkdir(parents=True, exist_ok=True)
     arquivo = destino / f"{uf.lower()}-{mes:02d}-{ano}.7z"
     parcial = arquivo.with_suffix(".7z.part")
-    with requests.get(url, stream=True, timeout=120,
+    # (conexão, leitura): curto o bastante para falhar com mensagem antes do limite de 60 s do Vercel
+    with requests.get(url, stream=True, timeout=(10, 30),
                       headers={"User-Agent": "Mozilla/5.0 (pavcusto)"}) as r:
         if r.status_code == 404:
             raise ReferenciaIndisponivel(
@@ -166,12 +172,17 @@ def baixar(uf: str, ano: int, mes: int, url: str | None = None, destino: Path | 
         r.raise_for_status()
         total = int(r.headers.get("content-length") or 0)
         feito = 0
-        with open(parcial, "wb") as f:
-            for bloco in r.iter_content(1 << 20):
-                f.write(bloco)
-                feito += len(bloco)
-                if progresso:
-                    progresso(feito, total)
+        try:
+            with open(parcial, "wb") as f:
+                for bloco in r.iter_content(1 << 20):
+                    f.write(bloco)
+                    feito += len(bloco)
+                    if progresso:
+                        progresso(feito, total)
+        except requests.RequestException as e:
+            parcial.unlink(missing_ok=True)
+            raise ReferenciaIndisponivel(f"O download do portal do DNIT foi interrompido ({e.__class__.__name__}). "
+                                         "Tente novamente.") from e
     with open(parcial, "rb") as f:
         if f.read(6) != ASSINATURA_7Z:
             parcial.unlink(missing_ok=True)
@@ -253,13 +264,38 @@ def _ler_analitico(caminho: Path) -> Iterator[tuple[str, str, tuple]]:
 class BancoSICRO:
     """Acesso ao banco SQLite com as referências do SICRO já importadas."""
 
-    def __init__(self, caminho: Path | str | None = None):
+    def __init__(self, caminho: Path | str | None = None, somente_leitura: bool = False):
         self.caminho = Path(caminho or DB_PADRAO)
-        self.caminho.parent.mkdir(parents=True, exist_ok=True)
-        self.con = sqlite3.connect(self.caminho, check_same_thread=False)
+        self.somente_leitura = somente_leitura
+        if somente_leitura:
+            uri = self.caminho.resolve().as_uri() + "?mode=ro&immutable=1"
+            self.con = sqlite3.connect(uri, uri=True, check_same_thread=False)
+        else:
+            self.caminho.parent.mkdir(parents=True, exist_ok=True)
+            self.con = sqlite3.connect(self.caminho, check_same_thread=False)
         self.con.row_factory = sqlite3.Row
-        self.con.executescript(ESQUEMA)
+        if not somente_leitura:
+            self.con.executescript(ESQUEMA)
         self._cache: dict = {}
+
+    def exportar_referencia(self, ref: Referencia, destino: Path | str) -> Path:
+        """Grava só a referência indicada num banco SQLite compacto (para embutir no deploy)."""
+        destino = Path(destino)
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        destino.unlink(missing_ok=True)
+        out = sqlite3.connect(destino)
+        out.executescript(ESQUEMA)
+        out.execute("ATTACH DATABASE ? AS orig", (str(self.caminho),))
+        for tabela in ("referencias", "composicoes", "materiais", "comp_materiais", "comp_auxiliares",
+                       "comp_transportes"):
+            out.execute(f"INSERT INTO {tabela} SELECT * FROM orig.{tabela} WHERE uf=? AND ano=? AND mes=?",
+                        ref.chave)
+        out.execute("UPDATE referencias SET arquivo=''")
+        out.commit()
+        out.execute("DETACH DATABASE orig")
+        out.execute("VACUUM")
+        out.close()
+        return destino
 
     # ----------------------------------------------------------- importação
     def importar(self, arquivo_7z: Path | str, uf: str, ano: int, mes: int, url: str | None = None,
@@ -310,8 +346,12 @@ class BancoSICRO:
                           progresso: Callable[[int, int], None] | None = None,
                           aviso: Callable[[str], None] | None = None) -> Referencia:
         url = url or url_sicro(uf, ano, mes)
-        arquivo = baixar(uf, ano, mes, url=url, progresso=progresso)
-        return self.importar(arquivo, uf, ano, mes, url=url, aviso=aviso)
+        arquivo = baixar(uf, ano, mes, url=url, destino=self.caminho.parent / "brutos", progresso=progresso)
+        try:
+            return self.importar(arquivo, uf, ano, mes, url=url, aviso=aviso)
+        finally:
+            if os.environ.get("VERCEL"):
+                arquivo.unlink(missing_ok=True)
 
     # ----------------------------------------------------------- consultas
     def referencias(self) -> list[Referencia]:
@@ -368,3 +408,41 @@ class BancoSICRO:
         self.con.executemany("INSERT OR REPLACE INTO precos_informados VALUES (?,?,?)",
                              [(c, p, agora) for c, p in precos.items() if p is not None])
         self.con.commit()
+
+
+class Repositorio:
+    """Junta os bancos embutidos no deploy (somente leitura) e o banco gravável.
+
+    Localmente o banco gravável é ``dados/sicro.db``; no Vercel fica em ``/tmp``
+    e dura só enquanto a instância da função estiver ativa.
+    """
+
+    def __init__(self, gravavel: Path | str | None = None, dir_embutidos: Path | str = DIR_EMBUTIDOS):
+        self._embutidos: dict[Referencia, BancoSICRO] = {}
+        pasta = Path(dir_embutidos)
+        if pasta.is_dir():
+            for arq in sorted(pasta.glob("*.db")):
+                b = BancoSICRO(arq, somente_leitura=True)
+                for r in b.referencias():
+                    self._embutidos.setdefault(r, b)
+        self._caminho_gravavel = Path(gravavel or DB_PADRAO)
+        self._gravavel: BancoSICRO | None = None
+
+    @property
+    def gravavel(self) -> BancoSICRO:
+        if self._gravavel is None:
+            self._gravavel = BancoSICRO(self._caminho_gravavel)
+        return self._gravavel
+
+    def referencias(self) -> list[tuple[Referencia, str]]:
+        refs = [(r, "embutida") for r in self._embutidos]
+        if self._gravavel is not None or self._caminho_gravavel.exists():
+            refs += [(r, "baixada") for r in self.gravavel.referencias() if r not in self._embutidos]
+        return sorted(refs, key=lambda x: (x[0].uf, -x[0].ano, -x[0].mes))
+
+    def banco(self, ref: Referencia) -> BancoSICRO | None:
+        if ref in self._embutidos:
+            return self._embutidos[ref]
+        if (self._gravavel is not None or self._caminho_gravavel.exists()) and ref in self.gravavel.referencias():
+            return self.gravavel
+        return None

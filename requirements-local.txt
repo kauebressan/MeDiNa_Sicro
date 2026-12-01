@@ -1,0 +1,4 @@
+-r requirements.txt
+pandas>=2.0
+streamlit>=1.40
+pytest>=8

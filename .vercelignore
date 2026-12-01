@@ -1,0 +1,8 @@
+# Não enviar ao Vercel: banco local e .7z baixados, testes e a versão Streamlit
+dados/
+tests/
+streamlit_app.py
+requirements-local.txt
+servidor_local.py
+__pycache__/
+.pytest_cache/

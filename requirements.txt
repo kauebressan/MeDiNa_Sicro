@@ -1,8 +1,8 @@
+# Dependências da função Python no Vercel (mantidas enxutas por causa do limite de tamanho).
+# Para a interface Streamlit e os testes locais: pip install -r requirements-local.txt
+flask>=3.0
 requests>=2.31
 py7zr>=0.21
 openpyxl>=3.1
-pandas>=2.0
 beautifulsoup4>=4.12
 pdfplumber>=0.11
-streamlit>=1.40
-pytest>=8

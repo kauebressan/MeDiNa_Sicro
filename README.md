@@ -2,31 +2,53 @@
 
 O programa lê a estrutura dimensionada no **MeDiNa**, que é o relatório em HTML ou PDF, e associa cada camada a um serviço do **SICRO/DNIT**. O resultado é o custo de 1 km de pista com aquelas camadas, para a UF e o mês de referência escolhidos.
 
-## Instalação
+## Estrutura
+
+| Caminho | O que é |
+|---|---|
+| `pavcusto/` | Núcleo em Python: download e banco do SICRO, leitura do MeDiNa, cálculo e exportação para .xlsx |
+| `api/index.py` | API HTTP (Flask), que é a função Python do Vercel |
+| `public/index.html` | Frontend estático, servido pelo Vercel |
+| `dados_web/*.db` | Referências do SICRO embutidas no deploy, uma por arquivo |
+| `streamlit_app.py` | Interface alternativa em Streamlit, só para uso local |
+| `servidor_local.py` | Roda localmente a mesma versão web do Vercel |
+
+## Deploy no Vercel
+
+1. **Embuta as referências que vão ficar disponíveis**, porque o disco do Vercel é somente leitura. Cada referência ocupa cerca de 6 MB:
+   ```powershell
+   python -m pip install -r requirements-local.txt
+   python -m pavcusto baixar --uf GO --ano 2026 --mes 7
+   python -m pavcusto exportar-web --uf GO --ano 2026 --mes 7   # grava dados_web/go-07-2026.db
+   ```
+   Repita o par `baixar`/`exportar-web` para cada estado e mês que quiser oferecer. A pasta `dados_web/` precisa ir junto no deploy. Ela **não** está no `.gitignore`.
+2. **Suba o projeto** pelo painel do Vercel (*Add New → Project*, importando o repositório) ou pela CLI (`vercel deploy`). Não há etapa de build:
+   - o Vercel serve `public/` como site estático;
+   - o Vercel instala o `requirements.txt` na função `api/index.py`;
+   - o `vercel.json` encaminha `/api/*` para a função e embute `pavcusto/` e `dados_web/`.
+3. **Framework Preset**: *Other*. Build Command e Output Directory ficam em branco.
+
+### Comportamento na nuvem
+
+- **Referências embutidas** (`dados_web/`): sempre disponíveis.
+- **"Baixar outra referência"**: funciona, mas o arquivo vai para o `/tmp` da função. Ele se perde quando a instância reinicia e não é compartilhado entre instâncias. Para uma referência permanente, use o passo 1 e faça um novo deploy.
+- **Tempo de download**: a importação leva de 15 a 30 s. O `vercel.json` define `maxDuration: 60`. Se o portal do DNIT estiver lento, a rota devolve um erro pedindo nova tentativa.
+- **Endereços aceitos**: por segurança, a API só baixa de `https://www.gov.br/dnit/...`.
+- **Limite de upload**: o relatório do MeDiNa deve ter até 4 MB (o limite de corpo do Vercel é 4,5 MB).
+- **Preços dos ligantes**: ficam no `localStorage` do navegador de cada usuário.
+
+### Testar localmente a versão web
 
 ```powershell
-python -m pip install -r requirements.txt
+python servidor_local.py      # http://localhost:8000
 ```
 
-## Uso
-
-### Interface web
+## Uso local (Streamlit e linha de comando)
 
 ```powershell
-python -m streamlit run app.py
-```
+python -m pip install -r requirements-local.txt
+python -m streamlit run streamlit_app.py
 
-1. **Data-base**: escolha a UF e o mês e clique em *Baixar e importar*. O `.7z` é baixado do portal do DNIT e importado em `dados/sicro.db`. As referências já importadas aparecem para seleção.
-2. **MeDiNa**: envie o relatório de resultados (`.html` ou `.pdf`).
-3. **Parâmetros**: largura pavimentada, origem dos agregados (produzidos ou comerciais), faixa e massa específica do CA, DMTs e BDI.
-4. **Serviços por camada**: confira o serviço sugerido para cada camada e troque-o se precisar. A tabela também aceita camadas digitadas.
-5. **Ligantes**: informe o preço em R$/t do CAP, das emulsões e do CM-30. O preço fica salvo no banco.
-6. **Resultado**: custo direto por km, custo com BDI e custo por m². O orçamento detalhado pode ser exportado em `.xlsx`.
-
-### Linha de comando
-
-```powershell
-python -m pavcusto baixar --uf GO --ano 2026 --mes 7
 python -m pavcusto referencias
 python -m pavcusto orcar --medina exemplos\medina_exemplo.html --uf GO --ano 2026 --mes 7 `
     --largura 7 --dmt-mistura 20 --dmt-insumos 50 --preco M1943=4500 --preco M0104=6500 `
@@ -72,13 +94,12 @@ O tipo de camada é reconhecido por palavras-chave no nome do material:
 - macadame seco e hidráulico;
 - solo-brita, solos e subleito.
 
-A função da camada também define o serviço. A primeira camada não asfáltica é a base, a segunda é a sub-base e as demais são reforço. Isso muda o serviço escolhido para os solos (por exemplo, base de solo 4011219, sub-base 4011227 e reforço 4011211). O catálogo fica em [pavcusto/orcamento.py](pavcusto/orcamento.py).
+A função da camada também define o serviço. A primeira camada não asfáltica é a base, a segunda é a sub-base e as demais são reforço. O catálogo fica em [pavcusto/orcamento.py](pavcusto/orcamento.py).
 
 ## Limitações
 
 - O leitor do MeDiNa foi feito com base no layout do relatório da versão 2.0 ("Estrutura do pavimento": Cam | Material | Espessura | Módulo | Poisson | Interface). Ainda não foi testado com um relatório real exportado pelo programa. O arquivo `exemplos/medina_exemplo.html` é sintético.
 - Ficam de fora o transporte dos ligantes, a mobilização, o canteiro, a terraplenagem, a drenagem, os acostamentos (a menos que entrem na largura) e a sinalização.
-- A sobrelargura das camadas inferiores pode ser informada por camada na coluna *Largura (m)*.
 
 ## Testes
 

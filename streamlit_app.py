@@ -1,6 +1,7 @@
-"""Interface web: custo por km de pavimento (MeDiNa + SICRO).
+"""Interface local em Streamlit: custo por km de pavimento (MeDiNa + SICRO).
 
-Execute com:  streamlit run app.py
+Execute com:  python -m streamlit run streamlit_app.py
+(A versão para o Vercel é public/index.html + api/index.py.)
 """
 from __future__ import annotations
 
@@ -10,12 +11,17 @@ import datetime as dt
 import pandas as pd
 import streamlit as st
 
-from pavcusto.exportar import salvar_xlsx, tabela_linhas
+from pavcusto.exportar import COLUNAS_LINHAS, salvar_xlsx
 from pavcusto.medina import Camada, ler_medina
 from pavcusto.orcamento import NOMES_TIPO, TIPOS_RODOVIA, ItemCamada, Parametros, calcular, sugerir_itens
 from pavcusto.sicro import ESTADOS, MESES, BancoSICRO, Referencia, ReferenciaIndisponivel, url_sicro
 
 st.set_page_config(page_title="Custo de pavimento por km – MeDiNa + SICRO", layout="wide")
+
+
+def tabela_linhas(res) -> pd.DataFrame:
+    return pd.DataFrame([[l[k] for k, _ in COLUNAS_LINHAS] for l in res.linhas],
+                        columns=[t for _, t in COLUNAS_LINHAS])
 
 
 def brl(v: float) -> str:

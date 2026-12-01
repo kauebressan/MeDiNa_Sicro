@@ -16,7 +16,7 @@ from pathlib import Path
 from .exportar import salvar_xlsx
 from .medina import ler_medina
 from .orcamento import NOMES_TIPO, Parametros, calcular, sugerir_itens
-from .sicro import ESTADOS, BancoSICRO, Referencia, url_sicro
+from .sicro import DIR_EMBUTIDOS, ESTADOS, BancoSICRO, Referencia, url_sicro
 
 
 def _brl(v: float) -> str:
@@ -47,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
     ref_args(s)
     s.add_argument("--arquivo", required=True)
     sub.add_parser("referencias", help="lista as referências do banco")
+    s = sub.add_parser("exportar-web", help="grava a referência em dados_web/ para embutir no deploy (Vercel)")
+    ref_args(s)
 
     s = sub.add_parser("orcar", help="custo por km da estrutura do MeDiNa")
     ref_args(s)
@@ -77,6 +79,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Baixando {a.url or url_sicro(a.uf, a.ano, a.mes)}")
         ref = banco.baixar_e_importar(a.uf, a.ano, a.mes, url=a.url, progresso=_progresso, aviso=print)
         print(f"\nReferência {ref.rotulo} importada em {banco.caminho}")
+        return 0
+    if a.cmd == "exportar-web":
+        ref = Referencia(a.uf, a.ano, a.mes)
+        if ref not in banco.referencias():
+            print(f"A referência {ref.rotulo} não está no banco. Baixe-a antes.", file=sys.stderr)
+            return 1
+        destino = banco.exportar_referencia(ref, DIR_EMBUTIDOS / f"{a.uf.lower()}-{a.mes:02d}-{a.ano}.db")
+        print(f"{ref.rotulo} gravada em {destino} ({destino.stat().st_size / 1e6:.1f} MB)")
         return 0
     if a.cmd == "importar":
         ref = banco.importar(a.arquivo, a.uf, a.ano, a.mes, aviso=print)
