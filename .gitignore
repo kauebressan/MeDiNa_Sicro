@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+# banco SQLite e arquivos .7z baixados do DNIT
+dados/

@@ -1,0 +1,380 @@
+"""Associação das camadas do MeDiNa a serviços do SICRO e cálculo do custo por km.
+
+Quantidades para 1 km de pista, com largura L (m) e espessura e (m):
+
+* serviços em m³ (bases, sub-bases, reforço): e · L · 1000
+* serviços em t (concreto asfáltico):          e · L · 1000 · densidade
+* serviços em m² (TS, imprimação, pintura...): L · 1000
+
+Além do custo unitário do serviço (que no SICRO é custo direto, já com FIC),
+o cálculo percorre a composição analítica para levantar:
+
+* materiais sem preço no SICRO (ligantes asfálticos: CAP, emulsões, CM-30).
+  O SICRO informa a quantidade, mas o preço vem da ANP/DNIT e deve ser
+  informado pelo usuário (R$/t);
+* momentos de transporte (t por unidade do serviço), que dependem da DMT
+  do projeto e por isso não entram no custo unitário publicado.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from .medina import Camada, normalizar
+from .sicro import BancoSICRO, Referencia
+
+# ----------------------------------------------------------------------------- catálogo
+# Códigos de serviço do SICRO (iguais em todas as UFs). Pares: (comercial, produzida)
+CA_FAIXAS = {
+    "CA": {"A": ("4011454", "4011453"), "B": ("4011459", "4011458"),
+           "C": ("4011463", "4011462"), "D": ("4011495", "4011496")},
+    "CA_POLIMERO": {"A": ("4011457", "4011456"), "B": ("4011461", "4011460"), "C": ("4011466", "4011465")},
+    "CA_BORRACHA": {"A": ("4011469", "4011473"), "B": ("4011470", "4011474"), "C": ("4011471", "4011475")},
+}
+SERVICOS = {
+    "TSS": ("4011358", "4011357"),
+    "TSD": ("4011370", "4011369"),
+    "TST": ("4011382", "4011381"),
+    "MICRO": ("4011410", "4011409"),
+    "BGS": ("4011276", "4011275"),
+    "BGTC": ("4011278", "4011277"),
+    "CCR": ("4011214", "4011213"),
+    "MACADAME_SECO": ("4011279", "4011280"),
+    "MACADAME_HIDRAULICO": ("4011282", "4011281"),
+    "SOLO_BRITA": ("4011320", "4011321"),
+    "SOLO_CIMENTO": ("4011315", "4011315"),
+}
+POR_PAPEL = {
+    "SOLO_MELHORADO_CIMENTO": {"base": "4011287", "sub-base": "4011300", "reforco": "4011300"},
+    "SOLO_CAL": {"base": "4011305", "sub-base": "4011306", "reforco": "4011304"},
+    "SOLO": {"base": "4011219", "sub-base": "4011227", "reforco": "4011211"},
+}
+AUX = {
+    "imprimacao_asfalto_diluido": "4011351",
+    "imprimacao_emulsao": "4011352",
+    "pintura_ligacao": "4011353",
+    "regularizacao": "4011209",
+    "cura": "4011539",
+}
+REVESTIMENTOS = {"CA", "CA_POLIMERO", "CA_BORRACHA", "TSS", "TSD", "TST", "MICRO"}
+NOMES_TIPO = {
+    "CA": "Concreto asfáltico", "CA_POLIMERO": "Concreto asfáltico com polímero",
+    "CA_BORRACHA": "Concreto asfáltico com borracha", "TSS": "Tratamento superficial simples",
+    "TSD": "Tratamento superficial duplo", "TST": "Tratamento superficial triplo",
+    "MICRO": "Microrrevestimento", "BGS": "Brita graduada simples", "BGTC": "Brita graduada tratada com cimento",
+    "CCR": "Concreto compactado com rolo", "MACADAME_SECO": "Macadame seco",
+    "MACADAME_HIDRAULICO": "Macadame hidráulico", "SOLO_BRITA": "Solo-brita", "SOLO_CIMENTO": "Solo-cimento",
+    "SOLO_MELHORADO_CIMENTO": "Solo melhorado com cimento", "SOLO_CAL": "Solo-cal",
+    "SOLO": "Solo estabilizado granulometricamente", "SUBLEITO": "Subleito", "DESCONHECIDO": "Não identificado",
+}
+CUSTO_TKM = {"LN": "cod_ln", "RP": "cod_rp", "P": "cod_p"}
+TIPOS_RODOVIA = {"P": "Pavimentada", "RP": "Revestimento primário", "LN": "Leito natural"}
+
+
+def classificar(texto: str) -> str:
+    """Identifica o tipo de camada a partir do nome do material no MeDiNa."""
+    t = normalizar(texto)
+    if "SUBLEITO" in t:
+        return "SUBLEITO"
+    if "MICRORREVEST" in t:
+        return "MICRO"
+    if "TRATAMENTO SUPERFICIAL" in t or re.search(r"\bTS[SDT]\b", t):
+        if "TRIPLO" in t or re.search(r"\bTST\b", t):
+            return "TST"
+        if "SIMPLES" in t or re.search(r"\bTSS\b", t):
+            return "TSS"
+        return "TSD"
+    if "BGTC" in t or ("BRITA GRADUADA" in t and "CIMENTO" in t):
+        return "BGTC"
+    if re.search(r"CONCRETO ASFALTICO|CBUQ|MISTURA ASFALTICA|REVESTIMENTO ASFALTICO|ASFALTO[- ]BORRACHA|"
+                 r"\bCA\b|\bSMA\b", t):
+        if "BORRACHA" in t:
+            return "CA_BORRACHA"
+        if "POLIMERO" in t or re.search(r"\d{2,3}/\d{2,3}-E\b", t):
+            return "CA_POLIMERO"
+        return "CA"
+    if "CCR" in t or "COMPACTADO COM ROLO" in t:
+        return "CCR"
+    if re.search(r"SOLO[- ]?CIMENTO", t):
+        return "SOLO_CIMENTO"
+    if "SOLO" in t and "CIMENTO" in t:
+        return "SOLO_MELHORADO_CIMENTO"
+    if "SOLO" in t and re.search(r"\bCAL\b", t):
+        return "SOLO_CAL"
+    if "MACADAME" in t:
+        return "MACADAME_HIDRAULICO" if "HIDRAULICO" in t else "MACADAME_SECO"
+    if re.search(r"SOLO[- ]?BRITA", t):
+        return "SOLO_BRITA"
+    if re.search(r"BRITA GRADUADA|\bBGS\b|\bBG\b|BRITA CORRIDA", t):
+        return "BGS"
+    if "ESTABILIZAD" in t and "QUIMICAMENTE" in t:
+        return "SOLO_CIMENTO"
+    if re.search(r"SOLO|LATERIT|ARGILOS|SILTOS|ARENOS", t):
+        return "SOLO"
+    if "GRANULAR" in t:
+        return "BGS"
+    return "DESCONHECIDO"
+
+
+def faixa_ca(texto: str, padrao: str = "C") -> str:
+    t = normalizar(texto)
+    m = re.search(r"FAIXA\s*([ABCD])\b", t)
+    if m:
+        return m.group(1)
+    for faixa, padr in (("D", r"9[.,]5"), ("C", r"12[.,]5"), ("B", r"\b19\b"), ("A", r"\b25\b")):
+        if re.search(padr, t):
+            return faixa
+    return padrao
+
+
+def familia(descricao: str) -> str:
+    """Família construtiva de um serviço do SICRO, a partir da descrição."""
+    d = normalizar(descricao)
+    if any(k in d for k in ("TRATAMENTO SUPERFICIAL", "MICRORREVESTIMENTO", "LAMA ASFALTICA")):
+        return "ts"
+    if any(k in d for k in ("CONCRETO ASFALTICO", "PRE-MISTURADO", "AREIA ASFALTO", "MACADAME BETUMINOSO",
+                            "MICRO PRE-MISTURADO")):
+        return "asfaltico"
+    if any(k in d for k in ("CIMENTO", "SOLO-CAL", " CAL ", "CONCRETO")):
+        return "cimentado"
+    return "granular"
+
+
+def _unidade(u: str) -> str:
+    u = (u or "").strip().lower()
+    return {"m³": "m3", "m3": "m3", "m²": "m2", "m2": "m2", "t": "t"}.get(u, u)
+
+
+# ----------------------------------------------------------------------------- estruturas
+
+@dataclass
+class Parametros:
+    largura_m: float = 7.0                 # largura pavimentada (pista)
+    origem_agregado: str = "produzida"     # "produzida" (areia extraída/brita produzida) ou "comercial"
+    faixa_ca: str = "C"                    # faixa padrão do CA quando o MeDiNa não informa
+    densidade_ca: float = 2.40             # t/m³ (massa específica da mistura compactada)
+    imprimacao: str = "asfalto_diluido"    # ou "emulsao"
+    incluir_imprimacao: bool = True
+    incluir_pintura_ligacao: bool = True
+    incluir_cura: bool = True
+    incluir_regularizacao: bool = True
+    dmt_mistura_km: float = 0.0            # usina / jazida -> pista
+    dmt_insumos_km: float = 0.0            # pedreira, areal ou fornecedor -> usina
+    tipo_rodovia: str = "P"                # rodovia por onde se transporta: P, RP ou LN
+    precos_ligante: dict[str, float] = field(default_factory=dict)  # R$/t por código de material
+    bdi_pct: float = 0.0
+
+
+@dataclass
+class ItemCamada:
+    camada: str
+    material: str
+    espessura_cm: float
+    tipo: str
+    papel: str
+    codigo: str | None
+    largura_m: float
+    densidade: float
+    incluir: bool = True
+
+
+@dataclass
+class Resultado:
+    referencia: Referencia
+    linhas: list[dict]
+    custo_direto: float
+    bdi_pct: float
+    avisos: list[str]
+    ligantes: dict[str, dict]   # código -> {descricao, quantidade_t, preco}
+    largura_m: float
+
+    @property
+    def total(self) -> float:
+        return self.custo_direto * (1 + self.bdi_pct / 100)
+
+    @property
+    def por_m2(self) -> float:
+        return self.total / (self.largura_m * 1000) if self.largura_m else 0.0
+
+    def por_grupo(self) -> dict[str, float]:
+        g: dict[str, float] = {}
+        for l in self.linhas:
+            g[l["grupo"]] = g.get(l["grupo"], 0.0) + l["custo_total"]
+        return g
+
+
+# ----------------------------------------------------------------------------- sugestão
+
+def sugerir_itens(camadas: list[Camada], banco: BancoSICRO, ref: Referencia,
+                  p: Parametros) -> tuple[list[ItemCamada], list[str]]:
+    """Propõe um serviço do SICRO para cada camada lida do MeDiNa."""
+    itens, avisos = [], []
+    idx = 1 if p.origem_agregado == "produzida" else 0
+    n_inferiores = 0
+    for c in camadas:
+        if c.subleito:
+            continue
+        tipo = classificar(c.material)
+        if tipo in REVESTIMENTOS:
+            papel = "revestimento"
+        else:
+            papel = ("base", "sub-base")[n_inferiores] if n_inferiores < 2 else "reforco"
+            n_inferiores += 1
+        codigo = None
+        if tipo in CA_FAIXAS:
+            faixas = CA_FAIXAS[tipo]
+            f = faixa_ca(c.material, p.faixa_ca)
+            codigo = (faixas.get(f) or faixas["C"])[idx]
+        elif tipo in SERVICOS:
+            codigo = SERVICOS[tipo][idx]
+        elif tipo in POR_PAPEL:
+            codigo = POR_PAPEL[tipo][papel if papel in POR_PAPEL[tipo] else "base"]
+        if codigo and not banco.composicao(ref, codigo):
+            avisos.append(f"Camada {c.numero}: serviço {codigo} não existe na referência {ref.rotulo}.")
+            codigo = None
+        if not codigo:
+            avisos.append(f"Camada {c.numero} ({c.material}): escolha manualmente o serviço do SICRO.")
+        if c.espessura_cm <= 0:
+            avisos.append(f"Camada {c.numero}: espessura nula no MeDiNa.")
+        itens.append(ItemCamada(c.numero, c.material, c.espessura_cm, tipo, papel, codigo,
+                                p.largura_m, p.densidade_ca))
+    return itens, avisos
+
+
+# ----------------------------------------------------------------------------- cálculo
+
+def _explodir(banco: BancoSICRO, ref: Referencia, codigo: str, fator: float, nivel: int = 0,
+              visitados: tuple = ()) -> tuple[dict, list]:
+    """Percorre a composição e suas atividades auxiliares.
+
+    Devolve (materiais sem preço {código: [descrição, quantidade]},
+             lista de transportes [(nivel, item, quantidade_t, codigos tkm)]).
+    """
+    sem_preco: dict[str, list] = {}
+    transportes: list = []
+    if nivel > 6 or codigo in visitados:
+        return sem_preco, transportes
+    for m in banco.materiais_da(ref, codigo):
+        if not m["preco"]:
+            atual = sem_preco.setdefault(m["codigo"], [m["descricao"], 0.0, m["unidade"]])
+            atual[1] += m["quantidade"] * fator
+    for t in banco.transportes_da(ref, codigo):
+        transportes.append((nivel, t, t["quantidade"] * fator))
+    for a in banco.auxiliares_da(ref, codigo):
+        sp, tr = _explodir(banco, ref, a["codigo"], fator * a["quantidade"], nivel + 1, visitados + (codigo,))
+        for k, v in sp.items():
+            atual = sem_preco.setdefault(k, [v[0], 0.0, v[2]])
+            atual[1] += v[1]
+        transportes.extend(tr)
+    return sem_preco, transportes
+
+
+def _linhas_servico(banco: BancoSICRO, ref: Referencia, p: Parametros, camada: str, grupo: str,
+                    codigo: str, quantidade: float, ligantes: dict, avisos: list) -> list[dict]:
+    comp = banco.composicao(ref, codigo)
+    if not comp:
+        avisos.append(f"Serviço {codigo} não encontrado em {ref.rotulo}.")
+        return []
+    custo = comp["custo"] or 0.0
+    linhas = [dict(camada=camada, grupo=grupo, natureza="Execução", codigo=codigo, descricao=comp["descricao"],
+                   unidade=comp["unidade"], quantidade=quantidade, custo_unitario=custo,
+                   custo_total=quantidade * custo, origem="SICRO")]
+    sem_preco, transportes = _explodir(banco, ref, codigo, quantidade)
+
+    # Ligantes e demais materiais sem preço no SICRO
+    for cod, (desc, qtd, un) in sem_preco.items():
+        preco = p.precos_ligante.get(cod)
+        info = ligantes.setdefault(cod, {"descricao": desc, "quantidade": 0.0, "unidade": un, "preco": preco})
+        info["quantidade"] += qtd
+        linhas.append(dict(camada=camada, grupo=grupo, natureza="Material sem preço no SICRO", codigo=cod,
+                           descricao=desc, unidade=un, quantidade=qtd, custo_unitario=preco or 0.0,
+                           custo_total=qtd * (preco or 0.0),
+                           origem="Preço informado" if preco else "PREÇO NÃO INFORMADO"))
+
+    # Momentos de transporte
+    campo = CUSTO_TKM[p.tipo_rodovia]
+    acum = {"mistura": [0.0, 0.0], "insumos": [0.0, 0.0]}   # [tkm, custo]
+    for nivel, t, qtd_t in transportes:
+        # nível 0: o próprio serviço recebe o material (usina/jazida -> pista);
+        # níveis internos: insumos levados à usina (pedreira, areal, fornecedor).
+        cat = "mistura" if nivel == 0 else "insumos"
+        dmt = p.dmt_insumos_km if cat == "insumos" else p.dmt_mistura_km
+        if dmt <= 0:
+            continue
+        ctkm = banco.composicao(ref, t[campo]) if t[campo] else None
+        tkm = qtd_t * dmt
+        acum[cat][0] += tkm
+        acum[cat][1] += tkm * ((ctkm or {}).get("custo") or 0.0)
+    rotulos = {"mistura": "Transporte de mistura/material (usina ou jazida → pista)",
+               "insumos": "Transporte de insumos (pedreira, areal ou fornecedor → usina)"}
+    for cat, (tkm, total) in acum.items():
+        if tkm > 0:
+            linhas.append(dict(camada=camada, grupo=grupo, natureza="Transporte", codigo="",
+                               descricao=f"{rotulos[cat]} – {TIPOS_RODOVIA[p.tipo_rodovia].lower()}",
+                               unidade="tkm", quantidade=tkm, custo_unitario=total / tkm,
+                               custo_total=total, origem="SICRO (momento de transporte)"))
+    return linhas
+
+
+def quantidade_por_km(unidade: str, espessura_cm: float, largura_m: float, densidade: float) -> float:
+    u = _unidade(unidade)
+    if u == "m3":
+        return espessura_cm / 100 * largura_m * 1000
+    if u == "t":
+        return espessura_cm / 100 * largura_m * 1000 * densidade
+    if u == "m2":
+        return largura_m * 1000
+    raise ValueError(f"Unidade '{unidade}' não suportada para camada de pavimento.")
+
+
+def calcular(itens: list[ItemCamada], banco: BancoSICRO, ref: Referencia, p: Parametros) -> Resultado:
+    """Calcula o custo de 1 km de pavimento com as camadas indicadas."""
+    avisos: list[str] = []
+    linhas: list[dict] = []
+    ligantes: dict[str, dict] = {}
+    if not banco.tem_analitico(ref):
+        avisos.append("A referência foi importada sem o relatório analítico: ligantes e transportes não "
+                      "foram levantados.")
+    validos = []
+    for it in itens:
+        if not it.incluir or not it.codigo:
+            continue
+        comp = banco.composicao(ref, it.codigo)
+        if not comp:
+            avisos.append(f"Camada {it.camada}: serviço {it.codigo} não existe em {ref.rotulo}.")
+            continue
+        validos.append((it, comp, familia(comp["descricao"])))
+
+    for it, comp, _fam in validos:
+        qtd = quantidade_por_km(comp["unidade"], it.espessura_cm, it.largura_m, it.densidade)
+        grupo = f"Camada {it.camada} – {it.espessura_cm:g} cm"
+        linhas += _linhas_servico(banco, ref, p, it.camada, grupo, it.codigo, qtd, ligantes, avisos)
+
+    # Serviços complementares definidos pela sequência das camadas
+    for (sup, _c1, f_sup), (inf, _c2, f_inf) in zip(validos, validos[1:]):
+        if f_sup in ("asfaltico", "ts") and f_inf == "asfaltico" and p.incluir_pintura_ligacao:
+            linhas += _linhas_servico(banco, ref, p, f"{sup.camada}/{inf.camada}", "Pintura de ligação",
+                                      AUX["pintura_ligacao"], sup.largura_m * 1000, ligantes, avisos)
+        elif f_sup in ("asfaltico", "ts") and f_inf in ("granular", "cimentado") and p.incluir_imprimacao:
+            linhas += _linhas_servico(banco, ref, p, inf.camada, "Imprimação", AUX[f"imprimacao_{p.imprimacao}"],
+                                      inf.largura_m * 1000, ligantes, avisos)
+    if p.incluir_cura:
+        for it, _c, f in validos:
+            if f == "cimentado":
+                linhas += _linhas_servico(banco, ref, p, it.camada, "Cura de camada cimentada", AUX["cura"],
+                                          it.largura_m * 1000, ligantes, avisos)
+    if p.incluir_regularizacao and validos:
+        base = validos[-1][0]
+        linhas += _linhas_servico(banco, ref, p, "SL", "Regularização do subleito", AUX["regularizacao"],
+                                  base.largura_m * 1000, ligantes, avisos)
+
+    faltando = [f"{c} ({v['descricao']})" for c, v in ligantes.items() if not v["preco"]]
+    if faltando:
+        avisos.append("Sem preço informado (o SICRO não publica preço de ligante asfáltico): "
+                      + "; ".join(faltando) + ". O custo desses materiais ficou zerado.")
+    if p.dmt_mistura_km <= 0 and p.dmt_insumos_km <= 0:
+        avisos.append("DMT igual a zero: os momentos de transporte não foram incluídos.")
+    avisos.append("Não incluído: transporte dos ligantes asfálticos, mobilização, canteiro, terraplenagem, "
+                  "drenagem e sinalização.")
+    total = sum(l["custo_total"] for l in linhas)
+    return Resultado(ref, linhas, total, p.bdi_pct, avisos, ligantes, p.largura_m)
