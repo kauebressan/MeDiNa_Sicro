@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .medina import Camada, normalizar
+from .medina import Camada, normalizar, numero_br
 from .sicro import BancoSICRO, Referencia
 
 # ----------------------------------------------------------------------------- catálogo
@@ -48,6 +48,7 @@ POR_PAPEL = {
     "SOLO_MELHORADO_CIMENTO": {"base": "4011287", "sub-base": "4011300", "reforco": "4011300"},
     "SOLO_CAL": {"base": "4011305", "sub-base": "4011306", "reforco": "4011304"},
     "SOLO": {"base": "4011219", "sub-base": "4011227", "reforco": "4011211"},
+    "REFORCO": {"base": "4011211", "sub-base": "4011211", "reforco": "4011211"},
 }
 AUX = {
     "imprimacao_asfalto_diluido": "4011351",
@@ -65,8 +66,13 @@ NOMES_TIPO = {
     "CCR": "Concreto compactado com rolo", "MACADAME_SECO": "Macadame seco",
     "MACADAME_HIDRAULICO": "Macadame hidráulico", "SOLO_BRITA": "Solo-brita", "SOLO_CIMENTO": "Solo-cimento",
     "SOLO_MELHORADO_CIMENTO": "Solo melhorado com cimento", "SOLO_CAL": "Solo-cal",
-    "SOLO": "Solo estabilizado granulometricamente", "SUBLEITO": "Subleito", "DESCONHECIDO": "Não identificado",
+    "SOLO": "Solo estabilizado granulometricamente", "REFORCO": "Reforço do subleito (solo de jazida)",
+    "SUBLEITO": "Subleito", "DESCONHECIDO": "Não identificado",
 }
+# Tipos que o usuário pode escolher manualmente para uma camada
+TIPOS_ESCOLHA = ["CA", "CA_POLIMERO", "CA_BORRACHA", "TSS", "TSD", "TST", "MICRO", "BGS", "BGTC", "MACADAME_SECO",
+                 "MACADAME_HIDRAULICO", "SOLO_BRITA", "SOLO_CIMENTO", "SOLO_MELHORADO_CIMENTO", "SOLO_CAL", "CCR",
+                 "SOLO", "REFORCO"]
 CUSTO_TKM = {"LN": "cod_ln", "RP": "cod_rp", "P": "cod_p"}
 TIPOS_RODOVIA = {"P": "Pavimentada", "RP": "Revestimento primário", "LN": "Leito natural"}
 
@@ -176,6 +182,9 @@ class ItemCamada:
     largura_m: float
     densidade: float
     incluir: bool = True
+    tipo_medina: str = ""                  # tipo de camada informado pelo MeDiNa
+    nome: str = ""                         # nome do material no MeDiNa
+    teor_ligante_pct: float | None = None  # teor de projeto (MeDiNa); None = teor da composição do SICRO
 
 
 @dataclass
@@ -205,39 +214,66 @@ class Resultado:
 
 # ----------------------------------------------------------------------------- sugestão
 
+def fmt_br(v: float, casas: int | None = None) -> str:
+    """Número no formato brasileiro (vírgula decimal, ponto de milhar)."""
+    s = f"{v:,.{casas}f}" if casas is not None else f"{v:,g}"
+    return s.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def papel_da_posicao(tipo: str, n_inferiores: int) -> str:
+    if tipo in REVESTIMENTOS:
+        return "revestimento"
+    return ("base", "sub-base")[n_inferiores] if n_inferiores < 2 else "reforco"
+
+
+def codigo_para(tipo: str, papel: str, texto: str, p: Parametros) -> str | None:
+    """Serviço do SICRO para um tipo de camada (catálogo em CA_FAIXAS, SERVICOS e POR_PAPEL)."""
+    idx = 1 if p.origem_agregado == "produzida" else 0
+    if tipo in CA_FAIXAS:
+        faixas = CA_FAIXAS[tipo]
+        return (faixas.get(faixa_ca(texto, p.faixa_ca)) or faixas["C"])[idx]
+    if tipo in SERVICOS:
+        return SERVICOS[tipo][idx]
+    if tipo in POR_PAPEL:
+        return POR_PAPEL[tipo].get(papel) or POR_PAPEL[tipo]["base"]
+    return None
+
+
 def sugerir_itens(camadas: list[Camada], banco: BancoSICRO, ref: Referencia,
                   p: Parametros) -> tuple[list[ItemCamada], list[str]]:
     """Propõe um serviço do SICRO para cada camada lida do MeDiNa."""
     itens, avisos = [], []
-    idx = 1 if p.origem_agregado == "produzida" else 0
     n_inferiores = 0
     for c in camadas:
         if c.subleito:
             continue
-        tipo = classificar(c.material)
-        if tipo in REVESTIMENTOS:
-            papel = "revestimento"
-        else:
-            papel = ("base", "sub-base")[n_inferiores] if n_inferiores < 2 else "reforco"
+        props = c.propriedades or {}
+        texto = " ".join(x for x in (c.material, props.get("descricao", ""), props.get("faixa", "")) if x)
+        tipo = classificar(texto)
+        papel = papel_da_posicao(tipo, n_inferiores)
+        if papel != "revestimento":
             n_inferiores += 1
-        codigo = None
-        if tipo in CA_FAIXAS:
-            faixas = CA_FAIXAS[tipo]
-            f = faixa_ca(c.material, p.faixa_ca)
-            codigo = (faixas.get(f) or faixas["C"])[idx]
-        elif tipo in SERVICOS:
-            codigo = SERVICOS[tipo][idx]
-        elif tipo in POR_PAPEL:
-            codigo = POR_PAPEL[tipo][papel if papel in POR_PAPEL[tipo] else "base"]
+        codigo = codigo_para(tipo, papel, texto, p)
         if codigo and not banco.composicao(ref, codigo):
             avisos.append(f"Camada {c.numero}: serviço {codigo} não existe na referência {ref.rotulo}.")
             codigo = None
         if not codigo:
-            avisos.append(f"Camada {c.numero} ({c.material}): escolha manualmente o serviço do SICRO.")
+            avisos.append(f"Camada {c.numero} ({c.material}): escolha manualmente o tipo de camada ou o serviço.")
         if c.espessura_cm <= 0:
             avisos.append(f"Camada {c.numero}: espessura nula no MeDiNa.")
+
+        densidade, teor = p.densidade_ca, None
+        if tipo in CA_FAIXAS:
+            me = numero_br(props.get("massa_especifica", ""))
+            if me and 1.5 < me < 3.5:
+                densidade = me
+            teor = numero_br(props.get("teor_asfalto", "")) or None
+            cap = props.get("tipo_cap", "")
+            if cap and not re.search(r"50/70", cap) and tipo == "CA":
+                avisos.append(f"Camada {c.numero}: o MeDiNa indica {cap}; a composição do SICRO usa CAP 50/70. "
+                              "Informe no preço do ligante o valor do CAP de projeto.")
         itens.append(ItemCamada(c.numero, c.material, c.espessura_cm, tipo, papel, codigo,
-                                p.largura_m, p.densidade_ca))
+                                p.largura_m, densidade, True, c.tipo_medina, c.nome, teor))
     return itens, avisos
 
 
@@ -270,7 +306,8 @@ def _explodir(banco: BancoSICRO, ref: Referencia, codigo: str, fator: float, niv
 
 
 def _linhas_servico(banco: BancoSICRO, ref: Referencia, p: Parametros, camada: str, grupo: str,
-                    codigo: str, quantidade: float, ligantes: dict, avisos: list) -> list[dict]:
+                    codigo: str, quantidade: float, ligantes: dict, avisos: list,
+                    teor_pct: float | None = None) -> list[dict]:
     comp = banco.composicao(ref, codigo)
     if not comp:
         avisos.append(f"Serviço {codigo} não encontrado em {ref.rotulo}.")
@@ -283,11 +320,17 @@ def _linhas_servico(banco: BancoSICRO, ref: Referencia, p: Parametros, camada: s
 
     # Ligantes e demais materiais sem preço no SICRO
     for cod, (desc, qtd, un) in sem_preco.items():
+        nota = ""
+        # Teor de projeto (MeDiNa) no lugar do teor da composição do SICRO, para misturas medidas em t
+        if (teor_pct and _unidade(comp["unidade"]) == "t" and _unidade(un) == "t"
+                and normalizar(desc).startswith("CIMENTO ASFALTICO")):
+            qtd = quantidade * teor_pct / 100
+            nota = f" – teor de projeto {fmt_br(teor_pct)}%"
         preco = p.precos_ligante.get(cod)
         info = ligantes.setdefault(cod, {"descricao": desc, "quantidade": 0.0, "unidade": un, "preco": preco})
         info["quantidade"] += qtd
         linhas.append(dict(camada=camada, grupo=grupo, natureza="Material sem preço no SICRO", codigo=cod,
-                           descricao=desc, unidade=un, quantidade=qtd, custo_unitario=preco or 0.0,
+                           descricao=desc + nota, unidade=un, quantidade=qtd, custo_unitario=preco or 0.0,
                            custo_total=qtd * (preco or 0.0),
                            origem="Preço informado" if preco else "PREÇO NÃO INFORMADO"))
 
@@ -347,8 +390,9 @@ def calcular(itens: list[ItemCamada], banco: BancoSICRO, ref: Referencia, p: Par
 
     for it, comp, _fam in validos:
         qtd = quantidade_por_km(comp["unidade"], it.espessura_cm, it.largura_m, it.densidade)
-        grupo = f"Camada {it.camada} – {it.espessura_cm:g} cm"
-        linhas += _linhas_servico(banco, ref, p, it.camada, grupo, it.codigo, qtd, ligantes, avisos)
+        grupo = f"Camada {it.camada} – {fmt_br(it.espessura_cm)} cm"
+        linhas += _linhas_servico(banco, ref, p, it.camada, grupo, it.codigo, qtd, ligantes, avisos,
+                                  it.teor_ligante_pct)
 
     # Serviços complementares definidos pela sequência das camadas
     for (sup, _c1, f_sup), (inf, _c2, f_inf) in zip(validos, validos[1:]):

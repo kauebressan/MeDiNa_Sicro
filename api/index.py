@@ -27,8 +27,10 @@ if str(RAIZ) not in sys.path:
 
 from pavcusto.exportar import salvar_xlsx  # noqa: E402
 from pavcusto.medina import Camada, ler_medina  # noqa: E402
-from pavcusto.orcamento import NOMES_TIPO, TIPOS_RODOVIA, ItemCamada, Parametros, calcular, sugerir_itens  # noqa: E402
-from pavcusto.sicro import ESTADOS, MESES, Referencia, ReferenciaIndisponivel, Repositorio, url_sicro  # noqa: E402
+from pavcusto.orcamento import (NOMES_TIPO, TIPOS_ESCOLHA, TIPOS_RODOVIA, ItemCamada, Parametros,  # noqa: E402
+                                calcular, codigo_para, sugerir_itens)
+from pavcusto.sicro import (ESTADOS, MESES, MESES_SICRO, Referencia, ReferenciaIndisponivel,  # noqa: E402
+                            Repositorio, url_sicro)
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024   # limite de corpo do Vercel é 4,5 MB
@@ -101,7 +103,9 @@ def _itens(lista) -> list[ItemCamada]:
                 espessura_cm=float(it["espessura_cm"]), tipo=str(it.get("tipo") or ""),
                 papel=str(it.get("papel") or ""), codigo=(str(it["codigo"]) if it.get("codigo") else None),
                 largura_m=float(it.get("largura_m") or 7.0), densidade=float(it.get("densidade") or 2.4),
-                incluir=bool(it.get("incluir", True))))
+                incluir=bool(it.get("incluir", True)), tipo_medina=str(it.get("tipo_medina") or ""),
+                nome=str(it.get("nome") or ""),
+                teor_ligante_pct=float(it["teor_ligante_pct"]) if it.get("teor_ligante_pct") else None))
         except (KeyError, TypeError, ValueError):
             raise ErroAPI(f"Camada {n}: espessura inválida.")
     return itens
@@ -126,7 +130,23 @@ def _resultado_json(res) -> dict:
 @app.get("/api/estados")
 def estados():
     return jsonify(estados=[{"uf": uf, "nome": v[2]} for uf, v in sorted(ESTADOS.items())],
-                   meses=MESES, rodovias=TIPOS_RODOVIA)
+                   meses=MESES, meses_sicro=list(MESES_SICRO), rodovias=TIPOS_RODOVIA,
+                   tipos=[{"tipo": t, "nome": NOMES_TIPO[t]} for t in TIPOS_ESCOLHA])
+
+
+@app.post("/api/codigo")
+def codigo():
+    """Serviço do SICRO para um tipo de camada escolhido manualmente."""
+    d = _corpo()
+    ref = _ref(d.get("ref"))
+    tipo = str(d.get("tipo") or "")
+    if tipo not in TIPOS_ESCOLHA:
+        raise ErroAPI("Tipo de camada inválido.")
+    texto = " ".join(str(d.get(k) or "") for k in ("material", "faixa"))
+    cod = codigo_para(tipo, str(d.get("papel") or "base"), texto, _parametros(d.get("parametros")))
+    if cod and not _banco(ref).composicao(ref, cod):
+        cod = None
+    return jsonify(codigo=cod, tipo_nome=NOMES_TIPO[tipo])
 
 
 @app.get("/api/referencias")
@@ -141,7 +161,10 @@ def baixar_referencia():
     ref = _ref(d)
     if repo.banco(ref) is not None:
         return jsonify(uf=ref.uf, ano=ref.ano, mes=ref.mes, rotulo=ref.rotulo, ja_existia=True)
-    url = (d.get("url") or "").strip() or url_sicro(ref.uf, ref.ano, ref.mes)
+    url = (d.get("url") or "").strip()
+    if not url and ref.mes not in MESES_SICRO:
+        raise ErroAPI("O SICRO é trimestral: escolha janeiro, abril, julho ou outubro.")
+    url = url or url_sicro(ref.uf, ref.ano, ref.mes)
     if not url.startswith("https://www.gov.br/dnit/"):
         raise ErroAPI("Por segurança, só são aceitos endereços do portal do DNIT (https://www.gov.br/dnit/...).")
     try:
@@ -179,7 +202,9 @@ def sugerir():
     ref = _ref(d.get("ref"))
     p = _parametros(d.get("parametros"))
     camadas = [Camada(str(c["numero"]), str(c.get("material") or ""), float(c["espessura_cm"]),
-                      str(c.get("modulo") or ""), c.get("poisson")) for c in d.get("camadas") or []]
+                      str(c.get("modulo") or ""), c.get("poisson"), str(c.get("tipo_medina") or ""),
+                      str(c.get("nome") or ""), dict(c.get("propriedades") or {}), bool(c.get("eh_subleito")))
+               for c in d.get("camadas") or []]
     itens, avisos = sugerir_itens(camadas, _banco(ref), ref, p)
     return jsonify(itens=[{**asdict(i), "tipo_nome": NOMES_TIPO.get(i.tipo, i.tipo)} for i in itens],
                    avisos=avisos)

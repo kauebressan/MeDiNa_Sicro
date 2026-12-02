@@ -34,15 +34,21 @@ def test_fluxo_completo(cliente):
     assert camadas.status_code == 200
     camadas = camadas.get_json()
     assert [c["espessura_cm"] for c in camadas] == [11.8, 20.0, 0.0]
+    assert camadas[0]["tipo_medina"] == "CONCRETO ASFÁLTICO" and camadas[2]["eh_subleito"]
 
     params = {"largura_m": 7, "dmt_mistura_km": 20, "precos_ligante": {"M1943": 4500}}
     sug = cliente.post("/api/sugerir", json={"ref": REF, "camadas": camadas, "parametros": params}).get_json()
     assert [i["codigo"] for i in sug["itens"]] == ["4011462", "4011275"]
+    assert sug["itens"][0]["teor_ligante_pct"] == 6.0
 
     res = cliente.post("/api/orcar", json={"ref": REF, "itens": sug["itens"], "parametros": params}).get_json()
-    # mesmos números da versão local: 539.215,49 + CAP 494.658,36 + transporte 91.123,20
-    assert res["custo_direto"] == pytest.approx(1124997.05, abs=0.05)
+    # execução 539.215,49 + transporte 91.123,20 + CAP com teor do MeDiNa (1982,4 t x 6 % x R$ 4.500)
+    assert res["custo_direto"] == pytest.approx(539215.49 + 91123.20 + 1982.4 * 0.06 * 4500, abs=0.05)
     assert {l["codigo"] for l in res["ligantes"]} == {"M1943", "M0104"}
+
+    # troca manual do tipo da camada 2 para BGTC
+    r = cliente.post("/api/codigo", json={"ref": REF, "tipo": "BGTC", "papel": "base", "parametros": params})
+    assert r.get_json()["codigo"] == "4011277"
 
     x = cliente.post("/api/xlsx", json={"ref": REF, "itens": sug["itens"], "parametros": params})
     assert x.status_code == 200
@@ -58,3 +64,6 @@ def test_servicos_e_erros(cliente):
     assert r.status_code == 422 and "Estrutura do pavimento" in r.get_json()["erro"]
     r = cliente.post("/api/referencias", json={**REF, "mes": 4, "url": "https://exemplo.com/x.7z"})
     assert r.status_code == 400
+    r = cliente.post("/api/referencias", json={**REF, "mes": 5})
+    assert r.status_code == 400 and "trimestral" in r.get_json()["erro"]
+    assert cliente.get("/api/estados").get_json()["meses_sicro"] == [1, 4, 7, 10]

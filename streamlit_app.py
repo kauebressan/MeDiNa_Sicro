@@ -14,7 +14,7 @@ import streamlit as st
 from pavcusto.exportar import COLUNAS_LINHAS, salvar_xlsx
 from pavcusto.medina import Camada, ler_medina
 from pavcusto.orcamento import NOMES_TIPO, TIPOS_RODOVIA, ItemCamada, Parametros, calcular, sugerir_itens
-from pavcusto.sicro import ESTADOS, MESES, BancoSICRO, Referencia, ReferenciaIndisponivel, url_sicro
+from pavcusto.sicro import ESTADOS, MESES, MESES_SICRO, BancoSICRO, Referencia, ReferenciaIndisponivel, url_sicro
 
 st.set_page_config(page_title="Custo de pavimento por km – MeDiNa + SICRO", layout="wide")
 
@@ -51,7 +51,7 @@ with st.sidebar:
         c1, c2 = st.columns(2)
         hoje = dt.date.today()
         ano = c1.number_input("Ano", 2017, hoje.year + 1, 2026, step=1)
-        mes = c2.selectbox("Mês", range(1, 13), index=6, format_func=lambda m: MESES[m - 1])
+        mes = c2.selectbox("Mês (trimestral)", MESES_SICRO, index=2, format_func=lambda m: MESES[m - 1])
         url = st.text_input("URL do arquivo .7z", url_sicro(uf, int(ano), int(mes)),
                             help="Preenchida no padrão do portal do DNIT; altere se o arquivo estiver em outro endereço.")
         if st.button("Baixar e importar", type="primary"):
@@ -75,7 +75,7 @@ with st.sidebar:
         c1, c2, c3 = st.columns(3)
         uf_l = c1.selectbox("UF", sorted(ESTADOS), key="uf_l")
         ano_l = c2.number_input("Ano", 2017, 2100, 2026, key="ano_l")
-        mes_l = c3.number_input("Mês", 1, 12, 7, key="mes_l")
+        mes_l = c3.selectbox("Mês", MESES_SICRO, index=2, format_func=lambda m: MESES[m - 1], key="mes_l")
         if arq7z and st.button("Importar"):
             destino = banco.caminho.parent / "brutos" / arq7z.name
             destino.parent.mkdir(parents=True, exist_ok=True)

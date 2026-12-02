@@ -20,7 +20,7 @@
   @media (prefers-color-scheme: dark) { header { background: #1b3550; } }
   header h1 { margin: 0; font-size: 20px; font-weight: 650; }
   header p { margin: 4px 0 0; opacity: .85; font-size: 13.5px; }
-  main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 60px; display: grid; gap: 16px; }
+  main { max-width: 1360px; margin: 0 auto; padding: 20px 16px 60px; display: grid; gap: 16px; }
   section { background: var(--card); border: 1px solid var(--borda); border-radius: var(--raio); padding: 16px 18px; }
   h2 { margin: 0 0 12px; font-size: 16px; display: flex; align-items: center; gap: 8px; }
   h2 .n { background: var(--pri); color: #fff; border-radius: 50%; width: 22px; height: 22px; display: inline-grid; place-items: center; font-size: 12px; }
@@ -30,6 +30,8 @@
   input, select, button { font: inherit; color: inherit; }
   input[type=number], input[type=text], input[type=url], select {
     background: var(--bg); border: 1px solid var(--borda); border-radius: 6px; padding: 6px 8px; width: 100%; min-width: 0; }
+  input.dec { text-align: right; font-variant-numeric: tabular-nums; }
+  input.invalido { border-color: var(--erro); }
   button { background: var(--pri); color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer; font-weight: 550; }
   button.sec { background: transparent; color: var(--pri); border: 1px solid var(--borda); }
   button:disabled { opacity: .55; cursor: wait; }
@@ -46,9 +48,11 @@
   th, td { padding: 6px 8px; border-bottom: 1px solid var(--borda); text-align: left; vertical-align: middle; }
   th { font-weight: 600; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  #itens td input[type=number] { width: 80px; }
-  #itens td select { min-width: 320px; }
-  #itens td input.mat { min-width: 200px; }
+  #itens td input.dec { width: 72px; }
+  #itens td select.serv { min-width: 300px; max-width: 420px; }
+  #itens td select.tipo { min-width: 200px; }
+  .medina b { display: block; font-size: 12px; letter-spacing: .02em; }
+  .medina span { color: var(--muted); font-size: 12.5px; }
   .metricas { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
   .metrica { border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px 14px; }
   .metrica small { color: var(--muted); font-size: 12.5px; }
@@ -76,8 +80,10 @@
       <div class="grade" style="margin-top:10px">
         <label>Estado <select id="b-uf"></select></label>
         <label>Ano <input type="number" id="b-ano" min="2017" max="2100" value="2026"></label>
-        <label>Mês <select id="b-mes"></select></label>
+        <label>Mês (o SICRO é trimestral) <select id="b-mes"></select></label>
       </div>
+      <label style="margin-top:10px">URL do arquivo .7z (opcional – só se o DNIT publicar em outro endereço)
+        <input type="url" id="b-url" placeholder="https://www.gov.br/dnit/..."></label>
       <div class="linha" style="margin-top:10px">
         <button id="b-btn">Baixar e importar</button>
       </div>
@@ -90,8 +96,8 @@
   <!-- 2. MeDiNa -->
   <section>
     <h2><span class="n">2</span>Estrutura do pavimento (MeDiNa)</h2>
-    <label>Relatório de resultados do MeDiNa (.html, .htm ou .pdf)
-      <input type="file" id="arquivo" accept=".html,.htm,.pdf"></label>
+    <label>Relatório de resultados do MeDiNa (.pdf, .html ou .htm)
+      <input type="file" id="arquivo" accept=".pdf,.html,.htm"></label>
     <div id="m-msg"></div>
   </section>
 
@@ -99,7 +105,7 @@
   <section>
     <h2><span class="n">3</span>Parâmetros do orçamento</h2>
     <div class="grade" id="params">
-      <label>Largura pavimentada (m) <input type="number" id="largura_m" value="7" step="0.5" min="1"></label>
+      <label>Largura pavimentada (m) <input type="text" inputmode="decimal" class="dec" id="largura_m" value="7,00"></label>
       <label>Agregados
         <select id="origem_agregado">
           <option value="produzida">Areia extraída / brita produzida</option>
@@ -107,11 +113,12 @@
         </select></label>
       <label>Faixa do CA (se o MeDiNa não informar)
         <select id="faixa_ca"><option>A</option><option>B</option><option selected>C</option><option>D</option></select></label>
-      <label>Massa específica do CA (t/m³) <input type="number" id="densidade_ca" value="2.40" step="0.01" min="2" max="2.8"></label>
-      <label>DMT usina/jazida → pista (km) <input type="number" id="dmt_mistura_km" value="0" step="1" min="0"></label>
-      <label>DMT pedreira/areal/fornecedor → usina (km) <input type="number" id="dmt_insumos_km" value="0" step="1" min="0"></label>
+      <label>Massa específica do CA (t/m³) – se o MeDiNa não informar
+        <input type="text" inputmode="decimal" class="dec" id="densidade_ca" value="2,40"></label>
+      <label>DMT usina/jazida → pista (km) <input type="text" inputmode="decimal" class="dec" id="dmt_mistura_km" value="0"></label>
+      <label>DMT pedreira/areal/fornecedor → usina (km) <input type="text" inputmode="decimal" class="dec" id="dmt_insumos_km" value="0"></label>
       <label>Via do transporte <select id="tipo_rodovia"></select></label>
-      <label>BDI (%) <input type="number" id="bdi_pct" value="0" step="0.5" min="0"></label>
+      <label>BDI (%) <input type="text" inputmode="decimal" class="dec" id="bdi_pct" value="0"></label>
       <label>Imprimação
         <select id="imprimacao">
           <option value="asfalto_diluido">Asfalto diluído (CM-30)</option>
@@ -127,19 +134,21 @@
 
   <!-- 4. serviços -->
   <section>
-    <h2><span class="n">4</span>Serviços do SICRO por camada</h2>
+    <h2><span class="n">4</span>Camadas e serviços do SICRO</h2>
     <div class="tabela">
       <table id="itens">
         <thead><tr>
-          <th>Incluir</th><th>Camada</th><th>Material (MeDiNa)</th><th>Tipo identificado</th>
+          <th>Incluir</th><th>Cam</th><th>Camada no MeDiNa</th><th>Tipo de camada adotado</th><th>Função</th>
           <th class="num">Espessura (cm)</th><th>Serviço SICRO</th><th class="num">Largura (m)</th>
-          <th class="num">Densidade (t/m³)</th><th></th>
+          <th class="num">Densidade (t/m³)</th><th class="num">Teor ligante (%)</th><th></th>
         </tr></thead>
         <tbody></tbody>
       </table>
     </div>
     <div class="linha" style="margin-top:10px"><button class="sec" id="add">+ Adicionar camada</button></div>
-    <p class="dica">Camadas de cima para baixo, sem o subleito. A densidade só entra nos serviços medidos em tonelada (CA).
+    <p class="dica">O tipo de camada vem do MeDiNa; troque-o na lista se quiser outro material – o serviço do SICRO é
+      ajustado automaticamente e também pode ser escolhido à mão. A densidade só entra nos serviços medidos em tonelada (CA)
+      e o teor de ligante substitui o teor da composição do SICRO no cálculo do CAP (vazio = teor do SICRO).
       Imprimação, pintura de ligação, cura e regularização são acrescentadas conforme a sequência das camadas.</p>
     <div id="i-msg"></div>
   </section>
@@ -163,14 +172,27 @@
 <script>
 const $ = s => document.querySelector(s);
 const brl = v => (v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const num = (v, d = 2) => (v || 0).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = (v, d = 2) => (v ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+// campo de digitação: até 'max' casas, sem zeros à direita desnecessários
+const fmtCampo = (v, max = 2) => v === null || v === undefined || v === "" ? "" :
+  Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: max, useGrouping: false });
+// aceita "7,5", "1.234,56" e também "7.5"
+function lerNum(s) {
+  s = String(s ?? "").trim().replace(/\s/g, "");
+  if (!s) return null;
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  const v = Number(s);
+  return Number.isFinite(v) ? v : NaN;
+}
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const PAPEIS = { revestimento: "Revestimento", base: "Base", "sub-base": "Sub-base", reforco: "Reforço" };
 
-const S = { refs: [], servicos: [], camadas: [], itens: [], precos: JSON.parse(localStorage.getItem("precos_ligante") || "{}") };
+const S = { refs: [], servicos: [], tipos: [], camadas: [], itens: [], meses: [],
+            precos: JSON.parse(localStorage.getItem("precos_ligante") || "{}") };
 
-async function api(caminho, corpo, metodo) {
+async function api(caminho, corpo) {
   const r = await fetch(caminho, {
-    method: metodo || (corpo ? "POST" : "GET"),
+    method: corpo ? "POST" : "GET",
     headers: corpo ? { "Content-Type": "application/json" } : {},
     body: corpo ? JSON.stringify(corpo) : undefined,
   });
@@ -197,9 +219,18 @@ function refAtual() {
   return { uf, ano: +ano, mes: +mes };
 }
 
+// lê um campo decimal; marca em vermelho se inválido
+function campoNum(el, padrao = 0) {
+  const v = lerNum(el.value);
+  el.classList.toggle("invalido", Number.isNaN(v));
+  return v === null || Number.isNaN(v) ? padrao : v;
+}
+
 function parametros() {
   const p = {};
-  for (const id of ["largura_m", "densidade_ca", "dmt_mistura_km", "dmt_insumos_km", "bdi_pct"]) p[id] = parseFloat($("#" + id).value) || 0;
+  for (const id of ["largura_m", "densidade_ca", "dmt_mistura_km", "dmt_insumos_km", "bdi_pct"]) p[id] = campoNum($("#" + id));
+  if (!p.largura_m) p.largura_m = 7;
+  if (!p.densidade_ca) p.densidade_ca = 2.4;
   for (const id of ["origem_agregado", "faixa_ca", "tipo_rodovia", "imprimacao"]) p[id] = $("#" + id).value;
   p.incluir_imprimacao = p.incluir_pintura_ligacao = $("#incluir_imprimacao").checked;
   p.incluir_cura = $("#incluir_cura").checked;
@@ -210,10 +241,11 @@ function parametros() {
 
 // ------------------------------------------------------------------ inicialização
 async function iniciar() {
-  const dados = await apiJson("/api/estados");
-  $("#b-uf").innerHTML = dados.estados.map(e => `<option value="${e.uf}" ${e.uf === "GO" ? "selected" : ""}>${e.uf} – ${esc(e.nome)}</option>`).join("");
-  $("#b-mes").innerHTML = dados.meses.map((m, i) => `<option value="${i + 1}" ${i === 6 ? "selected" : ""}>${m}</option>`).join("");
-  $("#tipo_rodovia").innerHTML = ["P", "RP", "LN"].map(k => `<option value="${k}">${esc(dados.rodovias[k])}</option>`).join("");
+  const d = await apiJson("/api/estados");
+  S.tipos = d.tipos;
+  $("#b-uf").innerHTML = d.estados.map(e => `<option value="${e.uf}" ${e.uf === "GO" ? "selected" : ""}>${e.uf} – ${esc(e.nome)}</option>`).join("");
+  $("#b-mes").innerHTML = d.meses_sicro.map(m => `<option value="${m}" ${m === 7 ? "selected" : ""}>${d.meses[m - 1]}</option>`).join("");
+  $("#tipo_rodovia").innerHTML = ["P", "RP", "LN"].map(k => `<option value="${k}">${esc(d.rodovias[k])}</option>`).join("");
   await carregarReferencias();
 }
 
@@ -235,7 +267,7 @@ async function trocarReferencia() {
 
 // ------------------------------------------------------------------ baixar referência
 $("#b-btn").onclick = async () => {
-  const corpo = { uf: $("#b-uf").value, ano: +$("#b-ano").value, mes: +$("#b-mes").value };
+  const corpo = { uf: $("#b-uf").value, ano: +$("#b-ano").value, mes: +$("#b-mes").value, url: $("#b-url").value.trim() };
   $("#b-btn").disabled = true;
   mensagem("#b-msg", "Baixando e importando o arquivo do DNIT (cerca de 26 MB; pode levar até 1 minuto)...", "ok");
   try {
@@ -260,7 +292,8 @@ $("#arquivo").onchange = async ev => {
   });
   try {
     S.camadas = await apiJson("/api/medina", { nome: f.name, conteudo: b64 });
-    const txt = S.camadas.map(c => `${c.numero}: ${c.material} – ${num(c.espessura_cm, 1)} cm`).join(" | ");
+    const txt = S.camadas.map(c => `${c.numero}: ${c.tipo_medina || c.material} – ` +
+      (c.eh_subleito ? "subleito" : `${fmt(c.espessura_cm, 1)} cm`)).join(" | ");
     mensagem("#m-msg", `Estrutura lida: ${txt}`, "ok");
     await sugerir();
   } catch (e) { S.camadas = []; mensagem("#m-msg", e.message, "erro"); }
@@ -285,31 +318,62 @@ function opcoesServico(sel) {
     (sel && !achou ? `<option value="${esc(sel)}" selected>${esc(sel)} (não existe nesta referência)</option>` : "") +
     S.servicos.map(s => `<option value="${s.codigo}" ${s.codigo === sel ? "selected" : ""}>${s.codigo} – ${esc(s.descricao)} (${esc(s.unidade)})</option>`).join("");
 }
+function opcoesTipo(sel) {
+  const conhecido = S.tipos.some(t => t.tipo === sel);
+  return (conhecido ? "" : `<option value="" selected>— não identificado —</option>`) +
+    S.tipos.map(t => `<option value="${t.tipo}" ${t.tipo === sel ? "selected" : ""}>${esc(t.nome)}</option>`).join("");
+}
+function opcoesPapel(sel) {
+  return Object.entries(PAPEIS).map(([k, v]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${v}</option>`).join("");
+}
 
 function desenharItens() {
   const tb = $("#itens tbody");
-  if (!S.itens.length) { tb.innerHTML = `<tr><td colspan="9" class="vazio">Nenhuma camada.</td></tr>`; return; }
+  if (!S.itens.length) { tb.innerHTML = `<tr><td colspan="11" class="vazio">Nenhuma camada.</td></tr>`; return; }
   tb.innerHTML = S.itens.map((it, i) => `
     <tr data-i="${i}">
       <td><input type="checkbox" data-k="incluir" ${it.incluir ? "checked" : ""}></td>
-      <td><input type="text" data-k="camada" value="${esc(it.camada)}" style="width:52px"></td>
-      <td><input type="text" class="mat" data-k="material" value="${esc(it.material)}"></td>
-      <td>${esc(it.tipo_nome || "—")}</td>
-      <td class="num"><input type="number" data-k="espessura_cm" value="${it.espessura_cm}" step="0.5" min="0"></td>
-      <td><select data-k="codigo">${opcoesServico(it.codigo)}</select></td>
-      <td class="num"><input type="number" data-k="largura_m" value="${it.largura_m}" step="0.1" min="0"></td>
-      <td class="num"><input type="number" data-k="densidade" value="${it.densidade}" step="0.01" min="0"></td>
+      <td>${esc(it.camada)}</td>
+      <td class="medina">${it.tipo_medina || it.nome
+        ? `<b>${esc(it.tipo_medina)}</b><span>${esc(it.nome)}</span>`
+        : `<input type="text" data-k="material" value="${esc(it.material)}" placeholder="descrição">`}</td>
+      <td><select class="tipo" data-k="tipo">${opcoesTipo(it.tipo)}</select></td>
+      <td><select data-k="papel">${opcoesPapel(it.papel)}</select></td>
+      <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="espessura_cm" value="${fmtCampo(it.espessura_cm, 2)}"></td>
+      <td><select class="serv" data-k="codigo">${opcoesServico(it.codigo)}</select></td>
+      <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="largura_m" value="${fmtCampo(it.largura_m, 2)}"></td>
+      <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="densidade" value="${fmtCampo(it.densidade, 3)}"></td>
+      <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="teor_ligante_pct" value="${fmtCampo(it.teor_ligante_pct, 2)}" placeholder="SICRO"></td>
       <td><button class="sec" data-rem="${i}" title="Remover camada">✕</button></td>
     </tr>`).join("");
 }
 
-$("#itens").addEventListener("change", ev => {
+async function atualizarCodigo(it) {
+  const ref = refAtual();
+  if (!ref || !it.tipo) return;
+  try {
+    const r = await apiJson("/api/codigo", { ref, tipo: it.tipo, papel: it.papel, material: it.material, parametros: parametros() });
+    it.codigo = r.codigo;
+    it.tipo_nome = r.tipo_nome;
+  } catch (e) { mensagem("#i-msg", e.message, "erro"); }
+}
+
+$("#itens").addEventListener("change", async ev => {
   const tr = ev.target.closest("tr[data-i]"), k = ev.target.dataset.k;
   if (!tr || !k) return;
   const it = S.itens[+tr.dataset.i];
   if (k === "incluir") it.incluir = ev.target.checked;
-  else if (["espessura_cm", "largura_m", "densidade"].includes(k)) it[k] = parseFloat(ev.target.value) || 0;
-  else it[k] = ev.target.value || null;
+  else if (["espessura_cm", "largura_m", "densidade", "teor_ligante_pct"].includes(k)) {
+    const v = lerNum(ev.target.value);
+    ev.target.classList.toggle("invalido", Number.isNaN(v));
+    if (Number.isNaN(v)) return;
+    it[k] = v === null ? (k === "teor_ligante_pct" ? null : 0) : v;
+  } else if (k === "tipo" || k === "papel") {
+    it[k] = ev.target.value;
+    if (k === "tipo" && it.tipo === "REFORCO") it.papel = "reforco";
+    await atualizarCodigo(it);
+    desenharItens();
+  } else it[k] = ev.target.value || null;
   calcularDepois();
 });
 $("#itens").addEventListener("click", ev => {
@@ -321,18 +385,21 @@ $("#itens").addEventListener("click", ev => {
 });
 $("#add").onclick = () => {
   const p = parametros();
-  S.itens.push({ incluir: true, camada: String(S.itens.length + 1), material: "", tipo: "", tipo_nome: "",
-                 papel: "", espessura_cm: 10, codigo: null, largura_m: p.largura_m, densidade: p.densidade_ca });
+  S.itens.push({ incluir: true, camada: String(S.itens.length + 1), material: "", tipo_medina: "", nome: "",
+                 tipo: "", tipo_nome: "", papel: "base", espessura_cm: 10, codigo: null,
+                 largura_m: p.largura_m, densidade: p.densidade_ca, teor_ligante_pct: null });
   desenharItens();
 };
 
 // ------------------------------------------------------------------ parâmetros
 document.querySelectorAll("#params input, #params select, .check input").forEach(el => {
   el.addEventListener("change", () => {
+    if (el.classList.contains("dec")) {
+      const v = lerNum(el.value);
+      if (!Number.isNaN(v) && v !== null) el.value = fmtCampo(v, 2);
+    }
     if (el.id === "origem_agregado" || el.id === "faixa_ca") return S.camadas.length ? sugerir() : calcular();
-    if (el.id === "largura_m") S.itens.forEach(it => it.largura_m = parseFloat(el.value) || it.largura_m);
-    if (el.id === "densidade_ca") S.itens.forEach(it => it.densidade = parseFloat(el.value) || it.densidade);
-    if (el.id === "largura_m" || el.id === "densidade_ca") desenharItens();
+    if (el.id === "largura_m") { const v = campoNum(el); if (v) S.itens.forEach(it => it.largura_m = v); desenharItens(); }
     calcular();
   });
 });
@@ -360,14 +427,16 @@ function desenharLigantes(lista) {
   $("#sec-lig").hidden = !lista.length;
   $("#ligantes").innerHTML = lista.map(l => `
     <label>${esc(l.codigo)} – ${esc(l.descricao)} (R$/t)
-      <input type="number" min="0" step="50" data-lig="${esc(l.codigo)}" value="${S.precos[l.codigo] ?? ""}" placeholder="não informado">
-      <span class="dica" style="margin:0">${num(l.quantidade)} t por km</span>
+      <input type="text" inputmode="decimal" class="dec" data-lig="${esc(l.codigo)}" value="${S.precos[l.codigo] ? fmt(S.precos[l.codigo]) : ""}" placeholder="não informado">
+      <span class="dica" style="margin:0">${fmt(l.quantidade)} t por km</span>
     </label>`).join("");
 }
 $("#ligantes").addEventListener("change", ev => {
   const c = ev.target.dataset.lig;
   if (!c) return;
-  const v = parseFloat(ev.target.value);
+  const v = lerNum(ev.target.value);
+  ev.target.classList.toggle("invalido", Number.isNaN(v));
+  if (Number.isNaN(v)) return;
   if (v > 0) S.precos[c] = v; else delete S.precos[c];
   localStorage.setItem("precos_ligante", JSON.stringify(S.precos));
   calcular();
@@ -378,13 +447,13 @@ function desenharResultado(r) {
   $("#resultado").innerHTML = `
     <div class="metricas">
       <div class="metrica"><small>Custo direto por km</small><b>${brl(r.custo_direto)}</b></div>
-      <div class="metrica"><small>Custo por km com BDI (${num(r.bdi_pct, 1)}%)</small><b>${brl(r.total)}</b></div>
+      <div class="metrica"><small>Custo por km com BDI (${fmt(r.bdi_pct, 1)}%)</small><b>${brl(r.total)}</b></div>
       <div class="metrica"><small>Custo por m²</small><b>${brl(r.por_m2)}</b></div>
     </div>
     <div class="tabela"><table>
       <thead><tr><th>Grupo</th><th class="num">Custo por km</th><th class="num">%</th><th style="width:35%"></th></tr></thead>
       <tbody>${r.grupos.map(g => `<tr><td>${esc(g.grupo)}</td><td class="num">${brl(g.custo)}</td>
-        <td class="num">${num(100 * g.custo / (r.custo_direto || 1), 1)}</td>
+        <td class="num">${fmt(100 * g.custo / (r.custo_direto || 1), 1)}</td>
         <td><div class="barra" style="width:${(100 * g.custo / maior).toFixed(1)}%"></div></td></tr>`).join("")}</tbody>
     </table></div>
     <details open><summary>Orçamento detalhado</summary>
@@ -393,8 +462,8 @@ function desenharResultado(r) {
           <th class="num">Qtd/km</th><th class="num">Unitário (R$)</th><th class="num">Total (R$)</th><th>Origem</th></tr></thead>
         <tbody>${r.linhas.map(l => `<tr class="${l.origem === "PREÇO NÃO INFORMADO" ? "falta" : ""}">
           <td>${esc(l.grupo)}</td><td>${esc(l.natureza)}</td><td>${esc(l.codigo)}</td><td>${esc(l.descricao)}</td>
-          <td>${esc(l.unidade)}</td><td class="num">${num(l.quantidade)}</td><td class="num">${num(l.custo_unitario)}</td>
-          <td class="num">${num(l.custo_total)}</td><td>${esc(l.origem)}</td></tr>`).join("")}</tbody>
+          <td>${esc(l.unidade)}</td><td class="num">${fmt(l.quantidade)}</td><td class="num">${fmt(l.custo_unitario)}</td>
+          <td class="num">${fmt(l.custo_total)}</td><td>${esc(l.origem)}</td></tr>`).join("")}</tbody>
       </table></div>
     </details>
     ${r.avisos.map(a => `<div class="msg aviso">${esc(a)}</div>`).join("")}

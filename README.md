@@ -83,9 +83,19 @@ O custo unitário do SICRO é custo direto, com FIC e sem BDI. O relatório anal
 
   O custo do t·km é o da composição de transporte do SICRO para o tipo de via escolhido (pavimentada, revestimento primário ou leito natural).
 
+### Dados lidos do MeDiNa
+
+Da seção **"Estrutura do pavimento"** o programa lê o número da camada, o tipo de camada do MeDiNa (por exemplo, CONCRETO ASFÁLTICO, MATERIAL GRANULAR, SOLO FINO, SILTOSO OU ARGILOSO), o nome do material e a espessura.
+
+Da seção **"Materiais"** ele lê a massa específica, o teor de asfalto, a faixa granulométrica, o tipo de CAP e a descrição do material.
+
+No concreto asfáltico, a massa específica do MeDiNa vira a densidade usada para calcular a tonelagem. O teor de asfalto substitui o teor da composição do SICRO no cálculo do CAP. Os dois campos podem ser editados na tabela de camadas.
+
+Os números usam vírgula decimal, tanto na tela quanto na linha de comando (ex.: `--largura 7,2`).
+
 ### Correspondência MeDiNa → SICRO
 
-O tipo de camada é reconhecido por palavras-chave no nome do material:
+O tipo de camada sugerido vem do MeDiNa e pode ser trocado manualmente na tabela, por uma lista de tipos. Ao trocar o tipo ou a função (base, sub-base, reforço), o serviço do SICRO é ajustado, e ele também pode ser escolhido diretamente. O tipo é reconhecido por palavras-chave no tipo e no nome do material:
 
 - concreto asfáltico, com variantes de polímero e borracha e faixas A a D;
 - TSS, TSD, TST e microrrevestimento;
@@ -98,7 +108,8 @@ A função da camada também define o serviço. A primeira camada não asfáltic
 
 ## Limitações
 
-- O leitor do MeDiNa foi feito com base no layout do relatório da versão 2.0 ("Estrutura do pavimento": Cam | Material | Espessura | Módulo | Poisson | Interface). Ainda não foi testado com um relatório real exportado pelo programa. O arquivo `exemplos/medina_exemplo.html` é sintético.
+- O leitor do MeDiNa foi validado com um relatório real da versão 2.0 em PDF. Nesse relatório, cada camada tem o tipo e o nome em duas linhas, e o subleito aparece com "SL" na espessura. A versão em HTML foi testada só com o exemplo sintético `exemplos/medina_exemplo.html`. Para rodar o teste com um PDF real, use `$env:MEDINA_PDF="caminho\relatorio.pdf"; python -m pytest tests`.
+- O SICRO é trimestral (janeiro, abril, julho e outubro). Outubro/2025 e outubro/2026 de GO não estavam no endereço padrão do portal. Se o DNIT publicar em outro endereço, informe a URL do `.7z`.
 - Ficam de fora o transporte dos ligantes, a mobilização, o canteiro, a terraplenagem, a drenagem, os acostamentos (a menos que entrem na largura) e a sinalização.
 
 ## Testes

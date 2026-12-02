@@ -1,28 +1,35 @@
 <!DOCTYPE html>
 <!-- EXEMPLO SINTÉTICO para testes do pavcusto. Não foi gerado pelo programa MeDiNa:
-     imita a seção "Estrutura do pavimento" do relatório de resultados do MeDiNa v2.0,
-     com a estrutura do exemplo do "Roteiro de Utilização dos Programas do MeDiNa" (DNIT/IPR). -->
+     reproduz o layout do relatório de resultados do MeDiNa v2.0 (seções "Estrutura do pavimento"
+     e "Materiais"), com a estrutura do exemplo do "Roteiro de Utilização dos Programas do MeDiNa" (DNIT/IPR). -->
 <html lang="pt-br">
 <head><meta charset="utf-8"><title>Programa MeDiNa - Relatório (exemplo)</title></head>
 <body>
 <h2>Programa MeDiNa</h2>
 <h3>Dimensionamento do pavimento</h3>
-<p>Tipo de via: <b>Sistema Arterial Primário</b><br>Nível de confiabilidade: 85%<br>Período de projeto: 10 anos.</p>
+<p>Tipo de via: <b>Sistema Arterial Primário</b><br>Nível de confiabilidade: <b>85%</b><br>Período de projeto: <b>10</b> anos.</p>
 <p>Área trincada prevista no pavimento no fim do período: <b>28,4%</b><br>
 Afundamento de Trilha de Roda previsto no pavimento no fim do período: <b>5,4mm</b></p>
 
 <h3>Estrutura do pavimento</h3>
 <table>
   <tr><th>Cam</th><th>Material</th><th>Espessura (cm)</th><th>Módulo de Resiliência</th><th>Coef de Poisson</th><th>Interface</th></tr>
-  <tr><td>1</td><td>CONCRETO ASFÁLTICO - Concreto asfáltico Exemplo (CAP 30/45, Faixa #12,5 mm)</td><td>11,8</td><td>9000 MPa</td><td>0,30</td><td>Aderida</td></tr>
-  <tr><td>2</td><td>MATERIAL GRANULAR - Brita Graduada Exemplo</td><td>20,0</td><td>Resiliente Não Linear</td><td>0,35</td><td>Aderida</td></tr>
-  <tr><td>SL</td><td>SUBLEITO - Subleito Exemplo</td><td>0,0</td><td>Resiliente Não Linear</td><td>0,45</td><td>-</td></tr>
+  <tr><td>1</td><td>CONCRETO ASFÁLTICO<br>Concreto asfáltico Exemplo</td><td>11,8</td><td>Resiliente Linear<br>MR = 9000 MPa</td><td>0,30</td><td>0,00</td></tr>
+  <tr><td>2</td><td>MATERIAL GRANULAR<br>Brita Graduada Exemplo</td><td>20,0</td><td>Resiliente Não Linear</td><td>0,35</td><td>0,00</td></tr>
+  <tr><td>3</td><td>SUBLEITO<br>Subleito Exemplo</td><td>SL</td><td>Resiliente Não Linear</td><td>0,45</td><td>0,00</td></tr>
 </table>
 
-<h3>Parâmetros de deformabilidade</h3>
-<table>
-  <tr><th>Camada</th><th>Espessura (cm)</th><th>Modelo</th></tr>
-  <tr><td>1</td><td>11,8</td><td>Linear</td></tr>
-</table>
+<h3>Materiais</h3>
+<p>1 - CONCRETO ASFÁLTICO: Concreto asfáltico Exemplo</p>
+<p>Tipo de CAP = CAP 30/45<br>Massa específica (g/cm³) = 2,4<br>Resistência à tração CD (MPa) = 2,08<br>
+Teor de asfalto (%) = 6,0<br>Volume de vazios (%) = 5,0<br>Faixa Granulométrica = #12,5mm<br>Norma ou Especificação = DNIT ES 31</p>
+<p>2 - MATERIAL GRANULAR: Brita Graduada Exemplo</p>
+<p>Descrição do Material = Brita Graduada<br>Massa específica (g/cm³) = 2,244<br>Umidade Ótima (%) = 5,7<br>
+Energia Compactação = Modificada<br>Norma ou Especificação = DNIT ES 141</p>
+<p>3 - SUBLEITO: Subleito Exemplo</p>
+<p>Descrição do Material = Solo arenoso<br>Grupo MCT = NA<br>Massa específica (g/cm³) = 1,82</p>
+
+<h3>Definição do tráfego</h3>
+<p>Número Equivalente total de passagens do eixo padrão na faixa de projeto: N Eq = <b>1,72e+07</b></p>
 </body>
 </html>

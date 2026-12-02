@@ -65,6 +65,8 @@ MESES_URL = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho",
              "agosto", "setembro", "outubro", "novembro", "dezembro"]
 MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho",
          "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
+# O SICRO é publicado trimestralmente: janeiro, abril, julho e outubro.
+MESES_SICRO = (1, 4, 7, 10)
 
 RAIZ = Path(__file__).resolve().parent.parent
 # No Vercel o disco do projeto é somente leitura: dados baixados vão para /tmp.
@@ -158,6 +160,9 @@ def _texto(valor) -> str:
 def baixar(uf: str, ano: int, mes: int, url: str | None = None, destino: Path | None = None,
            progresso: Callable[[int, int], None] | None = None) -> Path:
     """Baixa o .7z da referência e devolve o caminho local."""
+    if not url and mes not in MESES_SICRO:
+        raise ReferenciaIndisponivel(f"O SICRO é trimestral: escolha janeiro, abril, julho ou outubro "
+                                     f"(foi pedido {MESES[mes - 1].lower()}).")
     url = url or url_sicro(uf, ano, mes)
     destino = Path(destino or DIR_DADOS / "brutos")
     destino.mkdir(parents=True, exist_ok=True)

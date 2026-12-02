@@ -16,11 +16,21 @@ from pathlib import Path
 from .exportar import salvar_xlsx
 from .medina import ler_medina
 from .orcamento import NOMES_TIPO, Parametros, calcular, sugerir_itens
-from .sicro import DIR_EMBUTIDOS, ESTADOS, BancoSICRO, Referencia, url_sicro
+from .medina import numero_br
+from .orcamento import fmt_br
+from .sicro import DIR_EMBUTIDOS, ESTADOS, MESES_SICRO, BancoSICRO, Referencia, url_sicro
 
 
 def _brl(v: float) -> str:
     return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _float_br(s: str) -> float:
+    """Aceita vírgula decimal na linha de comando (ex.: 7,5)."""
+    v = numero_br(s)
+    if v is None:
+        raise argparse.ArgumentTypeError(f"número inválido: {s}")
+    return v
 
 
 def _progresso(feito: int, total: int) -> None:
@@ -38,7 +48,8 @@ def main(argv: list[str] | None = None) -> int:
     def ref_args(s):
         s.add_argument("--uf", required=True, choices=sorted(ESTADOS))
         s.add_argument("--ano", type=int, required=True)
-        s.add_argument("--mes", type=int, required=True, choices=range(1, 13), metavar="1-12")
+        s.add_argument("--mes", type=int, required=True, choices=MESES_SICRO, metavar="{1,4,7,10}",
+                       help="mês da referência (o SICRO é trimestral: 1, 4, 7 ou 10)")
 
     s = sub.add_parser("baixar", help="baixa a referência do SICRO e importa no banco")
     ref_args(s)
@@ -53,18 +64,18 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("orcar", help="custo por km da estrutura do MeDiNa")
     ref_args(s)
     s.add_argument("--medina", required=True, help="relatório do MeDiNa (.html ou .pdf)")
-    s.add_argument("--largura", type=float, default=7.0, help="largura pavimentada, m (padrão 7,0)")
+    s.add_argument("--largura", type=_float_br, default=7.0, help="largura pavimentada, m (padrão 7,0)")
     s.add_argument("--origem", choices=["produzida", "comercial"], default="produzida",
                    help="agregados produzidos/extraídos ou comerciais")
     s.add_argument("--faixa", choices=list("ABCD"), default="C", help="faixa do CA se o MeDiNa não informar")
-    s.add_argument("--densidade", type=float, default=2.40, help="massa específica do CA, t/m³")
+    s.add_argument("--densidade", type=_float_br, default=2.40, help="massa específica do CA, t/m³")
     s.add_argument("--imprimacao", choices=["asfalto_diluido", "emulsao"], default="asfalto_diluido")
-    s.add_argument("--dmt-mistura", type=float, default=0.0, help="DMT usina/jazida → pista, km")
-    s.add_argument("--dmt-insumos", type=float, default=0.0, help="DMT pedreira/areal/fornecedor → usina, km")
+    s.add_argument("--dmt-mistura", type=_float_br, default=0.0, help="DMT usina/jazida → pista, km")
+    s.add_argument("--dmt-insumos", type=_float_br, default=0.0, help="DMT pedreira/areal/fornecedor → usina, km")
     s.add_argument("--rodovia", choices=["P", "RP", "LN"], default="P", help="tipo de via do transporte")
     s.add_argument("--preco", action="append", default=[], metavar="CODIGO=R$/t",
                    help="preço de material sem preço no SICRO (ex.: M1943=4200)")
-    s.add_argument("--bdi", type=float, default=0.0, help="BDI, %%")
+    s.add_argument("--bdi", type=_float_br, default=0.0, help="BDI, %%")
     s.add_argument("--sem-regularizacao", action="store_true")
     s.add_argument("--xlsx", help="salva o orçamento numa planilha")
 
@@ -102,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     precos = banco.precos_informados()
     for item in a.preco:
         cod, _, val = item.partition("=")
-        precos[cod.strip().upper()] = float(val.replace(",", "."))
+        precos[cod.strip().upper()] = _float_br(val)
     p = Parametros(largura_m=a.largura, origem_agregado=a.origem, faixa_ca=a.faixa, densidade_ca=a.densidade,
                    imprimacao=a.imprimacao, dmt_mistura_km=a.dmt_mistura, dmt_insumos_km=a.dmt_insumos,
                    tipo_rodovia=a.rodovia, precos_ligante=precos, bdi_pct=a.bdi,
@@ -110,20 +121,21 @@ def main(argv: list[str] | None = None) -> int:
     camadas = ler_medina(Path(a.medina))
     print("Estrutura lida do MeDiNa:")
     for c in camadas:
-        print(f"  {c.numero:>3}  {c.material:<45.45} {c.espessura_cm:6.1f} cm")
+        print(f"  {c.numero:>3}  {c.material:<55.55} {fmt_br(c.espessura_cm, 1):>6} cm")
     itens, avisos = sugerir_itens(camadas, banco, ref, p)
     print("\nServiços do SICRO associados:")
     for it in itens:
         print(f"  {it.camada:>3}  {NOMES_TIPO[it.tipo]:<38.38} ({it.papel}) -> {it.codigo or '???'}")
     res = calcular(itens, banco, ref, p)
-    print(f"\nOrçamento para 1 km – {ref.rotulo} – largura {p.largura_m:g} m")
+    print(f"\nOrçamento para 1 km – {ref.rotulo} – largura {fmt_br(p.largura_m)} m")
     print(f"{'Grupo':<34} {'Código':<8} {'Descrição':<60} {'Un':>4} {'Qtd/km':>12} {'Unit.':>12} {'Total':>16}")
     for l in res.linhas:
         print(f"{l['grupo']:<34.34} {l['codigo']:<8} {l['descricao']:<60.60} {l['unidade']:>4} "
-              f"{l['quantidade']:>12,.2f} {l['custo_unitario']:>12,.2f} {l['custo_total']:>16,.2f}")
+              f"{fmt_br(l['quantidade'], 2):>12} {fmt_br(l['custo_unitario'], 2):>12} "
+              f"{fmt_br(l['custo_total'], 2):>16}")
     print(f"\nCusto direto por km: {_brl(res.custo_direto)}")
     if res.bdi_pct:
-        print(f"Com BDI de {res.bdi_pct:g}%: {_brl(res.total)}")
+        print(f"Com BDI de {fmt_br(res.bdi_pct)}%: {_brl(res.total)}")
     print(f"Custo por m²: {_brl(res.por_m2)}")
     for av in avisos + res.avisos:
         print(f"! {av}")

@@ -59,10 +59,10 @@ def salvar_xlsx(res: Resultado, itens: list[ItemCamada], p: Parametros, destino:
     _aba(wb, "Orçamento por km", [t for _, t in COLUNAS_LINHAS],
          [[l[k] for k, _ in COLUNAS_LINHAS] for l in res.linhas], numericas={5, 6, 7})
     _aba(wb, "Camadas MeDiNa",
-         ["Camada", "Material (MeDiNa)", "Espessura (cm)", "Tipo", "Função", "Serviço SICRO", "Largura (m)",
-          "Densidade (t/m³)", "Incluída"],
-         [[i.camada, i.material, i.espessura_cm, NOMES_TIPO.get(i.tipo, i.tipo), i.papel, i.codigo, i.largura_m,
-           i.densidade, "sim" if i.incluir else "não"] for i in itens])
+         ["Camada", "Tipo no MeDiNa", "Material no MeDiNa", "Espessura (cm)", "Tipo adotado", "Função",
+          "Serviço SICRO", "Largura (m)", "Densidade (t/m³)", "Teor de ligante (%)", "Incluída"],
+         [[i.camada, i.tipo_medina, i.nome or i.material, i.espessura_cm, NOMES_TIPO.get(i.tipo, i.tipo), i.papel,
+           i.codigo, i.largura_m, i.densidade, i.teor_ligante_pct, "sim" if i.incluir else "não"] for i in itens])
     _aba(wb, "Ligantes", ["Código", "Descrição", "Quantidade por km (t)", "Preço informado (R$/t)"],
          [[c, v["descricao"], v["quantidade"], v["preco"]] for c, v in res.ligantes.items()], numericas={2, 3})
     wb.save(destino)

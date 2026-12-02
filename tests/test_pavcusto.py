@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -11,11 +12,78 @@ EXEMPLO = Path(__file__).resolve().parent.parent / "exemplos" / "medina_exemplo.
 
 def test_le_exemplo_html():
     camadas = ler_medina(EXEMPLO)
-    assert [c.numero for c in camadas] == ["1", "2", "SL"]
-    assert camadas[0].espessura_cm == 11.8
-    assert camadas[1].espessura_cm == 20.0
-    assert camadas[2].subleito
+    assert [c.numero for c in camadas] == ["1", "2", "3"]
+    assert [c.espessura_cm for c in camadas] == [11.8, 20.0, 0.0]
+    assert camadas[2].subleito and not camadas[1].subleito
     assert camadas[0].poisson == 0.30
+    assert camadas[0].tipo_medina == "CONCRETO ASFÁLTICO"
+    assert camadas[0].nome == "Concreto asfáltico Exemplo"
+    assert camadas[0].propriedades["teor_asfalto"] == "6,0"
+    assert camadas[0].propriedades["massa_especifica"] == "2,4"
+    assert camadas[0].propriedades["faixa"] == "#12,5mm"
+    assert camadas[1].propriedades["descricao"] == "Brita Graduada"
+
+
+# Texto como o pdfplumber extrai o relatório do MeDiNa 2.0: em cada camada o tipo fica na linha
+# de cima, o nome na de baixo, e número / espessura / Poisson / interface na linha do meio.
+TEXTO_PDF_MEDINA = """Estrutura do pavimento
+Cam Material Espessura (cm) Módulo de Resiliência Coef de Poisson Interface
+CONCRETO ASFÁLTICO Resiliente Linear
+1 5,0 0,30 0,00
+RJ CAP 30/45 #12,5mm Sepetiba MR = 9000 MPa
+MATERIAL GRANULAR Resiliente Linear
+2 20,0 0,35 0,00
+Brita Graduada - Gnaisse C5 MR = 381 MPa
+SOLO FINO, SILTOSO OU ARGILOSO Resiliente Linear
+3 20,0 0,45 0,00
+Solo Argiloso LG'(1) MR = 250 MPa
+SUBLEITO Resiliente Linear
+4 SL 0,45 0,00
+Solo Siltoso NS' MR = 189 MPa
+Materiais
+1 - CONCRETO ASFÁLTICO: RJ CAP 30/45 #12,5mm Sepetiba
+Propriedades Modelos
+Ensaio de Fadiga
+Tipo de CAP = CAP 30/45 - PG 70-16
+-Modelo: k1 .(et ^ k2)
+Massa específica (g/cm³) = 2,4
+Teor de asfalto (%) = 6,0
+Faixa Granulométrica = #12,5mm
+2 - MATERIAL GRANULAR: Brita Graduada - Gnaisse C5
+Descrição do Material = Brita Graduada Ensaio de Deformação Permanente
+Massa específica (g/cm³) = 2,223 Modelo: ep = psi1.(s3^psi2).(sd ^psi3).(N^psi4)
+Definição do tráfego
+"""
+
+
+def test_texto_do_pdf_medina_2():
+    from pavcusto.medina import aplicar_propriedades
+
+    c = ler_texto(TEXTO_PDF_MEDINA)
+    aplicar_propriedades(c, TEXTO_PDF_MEDINA)
+    assert [(x.numero, x.espessura_cm, x.subleito) for x in c] == [
+        ("1", 5.0, False), ("2", 20.0, False), ("3", 20.0, False), ("4", 0.0, True)]
+    assert c[0].tipo_medina == "CONCRETO ASFÁLTICO" and c[0].nome == "RJ CAP 30/45 #12,5mm Sepetiba"
+    assert c[2].tipo_medina == "SOLO FINO, SILTOSO OU ARGILOSO"
+    assert c[0].propriedades == {"tipo_cap": "CAP 30/45 - PG 70-16", "massa_especifica": "2,4",
+                                 "teor_asfalto": "6,0", "faixa": "#12,5mm"}
+    assert c[1].propriedades == {"descricao": "Brita Graduada", "massa_especifica": "2,223"}
+
+
+@pytest.mark.skipif(not os.environ.get("MEDINA_PDF"), reason="defina MEDINA_PDF com um relatório real do MeDiNa")
+def test_pdf_real_do_medina():
+    c = ler_medina(Path(os.environ["MEDINA_PDF"]))
+    assert c and c[-1].subleito
+    assert all(x.espessura_cm > 0 for x in c[:-1])
+
+
+def test_numero_br():
+    from pavcusto.medina import numero_br
+    from pavcusto.orcamento import fmt_br
+
+    assert numero_br("2,4") == 2.4 and numero_br("1.234,5") == 1234.5 and numero_br("7.5") == 7.5
+    assert numero_br("2,223 Modelo") == 2.223 and numero_br("abc") is None
+    assert fmt_br(1234.5, 2) == "1.234,50" and fmt_br(11.8) == "11,8" and fmt_br(5.0) == "5"
 
 
 def test_html_em_mm_e_cabecalho_da_tela_principal():
@@ -72,9 +140,26 @@ def test_faixa_e_familia():
     assert familia("Base ou sub-base de brita graduada com brita produzida") == "granular"
 
 
-def test_url():
+def test_url_e_meses_trimestrais():
+    from pavcusto.sicro import MESES_SICRO, ReferenciaIndisponivel, baixar
+
+    assert MESES_SICRO == (1, 4, 7, 10)
     assert url_sicro("GO", 2026, 7).endswith("/centro-oeste/goias/2026/julho/go-07-2026.7z")
-    assert url_sicro("sp", 2026, 3).endswith("/sudeste/sao-paulo/2026/marco/sp-03-2026.7z")
+    assert url_sicro("sp", 2026, 4).endswith("/sudeste/sao-paulo/2026/abril/sp-04-2026.7z")
+    with pytest.raises(ReferenciaIndisponivel, match="trimestral"):
+        baixar("GO", 2026, 5)
+
+
+def test_tipo_escolhido_manualmente():
+    from pavcusto.orcamento import TIPOS_ESCOLHA, codigo_para
+
+    p = Parametros(origem_agregado="comercial")
+    assert codigo_para("CA", "revestimento", "#19,0mm", p) == "4011459"     # faixa B comercial
+    assert codigo_para("BGTC", "base", "", p) == "4011278"
+    assert codigo_para("SOLO", "sub-base", "", p) == "4011227"
+    assert codigo_para("SOLO", "reforco", "", p) == "4011211"
+    assert codigo_para("REFORCO", "base", "", p) == "4011211"
+    assert all(codigo_para(t, "base", "", p) for t in TIPOS_ESCOLHA)
 
 
 REF = Referencia("GO", 2026, 7)
@@ -85,17 +170,27 @@ def test_orcamento_go_julho_2026():
     banco = BancoSICRO()
     if REF not in banco.referencias():
         pytest.skip("referência GO 07/2026 não importada")
-    p = Parametros(largura_m=7.0, precos_ligante={"M1943": 4000.0, "M0104": 5000.0})
-    itens, _ = sugerir_itens(ler_medina(EXEMPLO), banco, REF, p)
+    p = Parametros(largura_m=7.0, densidade_ca=2.30, precos_ligante={"M1943": 4000.0, "M0104": 5000.0})
+    itens, avisos = sugerir_itens(ler_medina(EXEMPLO), banco, REF, p)
     assert [i.codigo for i in itens] == ["4011462", "4011275"]
+    assert [i.tipo_medina for i in itens] == ["CONCRETO ASFÁLTICO", "MATERIAL GRANULAR"]
+    # massa específica e teor de asfalto vêm do MeDiNa (e não do padrão 2,30)
+    assert itens[0].densidade == 2.4 and itens[0].teor_ligante_pct == 6.0
+    assert any("CAP 30/45" in a for a in avisos)
     res = calcular(itens, banco, REF, p)
     por_cod = {l["codigo"]: l for l in res.linhas if l["codigo"]}
     # CA: 0,118 m x 7 m x 1000 m x 2,40 t/m³ = 1982,4 t
     assert por_cod["4011462"]["quantidade"] == pytest.approx(1982.4)
+    assert por_cod["4011462"]["grupo"] == "Camada 1 – 11,8 cm"
     # BGS: 0,20 x 7 x 1000 = 1400 m³
     assert por_cod["4011275"]["quantidade"] == pytest.approx(1400.0)
-    # CAP a partir do teor da usinagem do SICRO (0,05545 t/t)
-    assert por_cod["M1943"]["quantidade"] == pytest.approx(1982.4 * 0.05545, rel=1e-3)
+    # CAP com o teor de projeto do MeDiNa (6,0 %)
+    assert por_cod["M1943"]["quantidade"] == pytest.approx(1982.4 * 0.06)
+    # sem teor de projeto: usa o teor da usinagem do SICRO (0,05545 t/t)
+    itens[0].teor_ligante_pct = None
+    res2 = calcular(itens, banco, REF, p)
+    cap2 = next(l for l in res2.linhas if l["codigo"] == "M1943")
+    assert cap2["quantidade"] == pytest.approx(1982.4 * 0.05545, rel=1e-3)
     # imprimação com CM-30 (0,0012 t/m²)
     assert por_cod["M0104"]["quantidade"] == pytest.approx(7000 * 0.0012)
     assert "4011209" in por_cod  # regularização
