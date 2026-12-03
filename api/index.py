@@ -107,7 +107,8 @@ def _itens(lista) -> list[ItemCamada]:
                 densidade=float(it["densidade"]) if it.get("densidade") else None,
                 incluir=bool(it.get("incluir", True)), tipo_medina=str(it.get("tipo_medina") or ""),
                 nome=str(it.get("nome") or ""),
-                teor_ligante_pct=float(it["teor_ligante_pct"]) if it.get("teor_ligante_pct") else None))
+                teor_ligante_pct=float(it["teor_ligante_pct"]) if it.get("teor_ligante_pct") else None,
+                densidade_medina=float(it["densidade_medina"]) if it.get("densidade_medina") else None))
         except (KeyError, TypeError, ValueError):
             raise ErroAPI(f"Camada {n}: espessura inválida.")
     return itens

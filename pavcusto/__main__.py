@@ -78,8 +78,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--faixa", choices=list("ABCD"), default="C", help="faixa do CA se o MeDiNa não informar")
     s.add_argument("--densidade", type=_float_br, default=2.40,
                    help="massa específica do CA, t/m³ (se o MeDiNa não informar)")
-    s.add_argument("--densidade-brita", type=_float_br, default=1.5, help="britas, t/m³ (transporte)")
-    s.add_argument("--densidade-solo", type=_float_br, default=1.3, help="solos / 1ª categoria, t/m³ (transporte)")
+    s.add_argument("--densidade-brita", type=_float_br, default=1.5,
+                   help="britas, t/m³ (se o MeDiNa não informar a massa específica)")
+    s.add_argument("--densidade-solo", type=_float_br, default=1.3,
+                   help="solos / 1ª categoria, t/m³ (se o MeDiNa não informar a massa específica)")
     s.add_argument("--imprimacao", choices=["asfalto_diluido", "emulsao"], default="asfalto_diluido")
     s.add_argument("--dmt-mistura", type=_float_br, default=0.0, help="DMT usina/jazida → pista, km")
     s.add_argument("--dmt-insumos", type=_float_br, default=0.0, help="DMT pedreira/areal/fornecedor → usina, km")

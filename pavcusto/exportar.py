@@ -47,8 +47,8 @@ def salvar_xlsx(res: Resultado, itens: list[ItemCamada], p: Parametros, destino:
         ["Referência SICRO", res.referencia.rotulo],
         ["Largura pavimentada (m)", p.largura_m],
         ["Origem dos agregados", p.origem_agregado],
-        ["Densidade padrão – britas (t/m³)", p.densidade_brita],
-        ["Densidade padrão – solos / 1ª categoria (t/m³)", p.densidade_solo],
+        ["Densidade padrão – britas, sem dado do MeDiNa (t/m³)", p.densidade_brita],
+        ["Densidade padrão – solos / 1ª categoria, sem dado do MeDiNa (t/m³)", p.densidade_solo],
         ["DMT usina/jazida → pista (km)", p.dmt_mistura_km],
         ["DMT pedreira/areal/fornecedor → usina (km)", p.dmt_insumos_km],
         ["Tipo de via no transporte", TIPOS_RODOVIA[p.tipo_rodovia]],
@@ -62,9 +62,11 @@ def salvar_xlsx(res: Resultado, itens: list[ItemCamada], p: Parametros, destino:
          [[l[k] for k, _ in COLUNAS_LINHAS] for l in res.linhas], numericas={5, 6, 7})
     _aba(wb, "Camadas MeDiNa",
          ["Camada", "Tipo no MeDiNa", "Material no MeDiNa", "Espessura (cm)", "Tipo adotado", "Função",
-          "Serviço SICRO", "Largura (m)", "Densidade (t/m³)", "Teor de ligante (%)", "Incluída"],
+          "Serviço SICRO", "Largura (m)", "Massa específica no MeDiNa (g/cm³)", "Densidade adotada (t/m³)",
+          "Teor de ligante (%)", "Incluída"],
          [[i.camada, i.tipo_medina, i.nome or i.material, i.espessura_cm, NOMES_TIPO.get(i.tipo, i.tipo), i.papel,
-           i.codigo, i.largura_m, i.densidade, i.teor_ligante_pct, "sim" if i.incluir else "não"] for i in itens])
+           i.codigo, i.largura_m, i.densidade_medina, i.densidade, i.teor_ligante_pct, "sim" if i.incluir else "não"]
+          for i in itens])
     _aba(wb, "Ligantes", ["Código", "Descrição", "Quantidade por km (t)", "Preço informado (R$/t)"],
          [[c, v["descricao"], v["quantidade"], v["preco"]] for c, v in res.ligantes.items()], numericas={2, 3})
     wb.save(destino)

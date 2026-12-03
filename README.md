@@ -94,18 +94,20 @@ Da seção **"Estrutura do pavimento"** o programa lê o número da camada, o ti
 
 Da seção **"Materiais"** ele lê a massa específica, o teor de asfalto, a faixa granulométrica, o tipo de CAP e a descrição do material.
 
-No concreto asfáltico, a massa específica do MeDiNa vira a densidade usada para calcular a tonelagem. O teor de asfalto substitui o teor da composição do SICRO no cálculo do CAP. Os dois campos podem ser editados na tabela de camadas.
+A massa específica (g/cm³ = t/m³) de cada material do MeDiNa vira a densidade da camada (veja abaixo). No concreto asfáltico, o teor de asfalto substitui o teor da composição do SICRO no cálculo do CAP. Os dois campos podem ser editados na tabela de camadas.
 
 ### Densidade das camadas e transporte
 
-Cada camada tem uma densidade em t/m³, editável na tabela. Os valores padrão vêm dos parâmetros:
+Cada camada tem uma densidade em t/m³, editável na tabela. Ela é a **"Massa específica (g/cm³)"** do material na seção "Materiais" do MeDiNa, e a tabela marca esses valores com "MeDiNa". Só quando o relatório não informa a massa específica o programa usa o padrão dos parâmetros:
 
-| Camada | Padrão | Uso |
+| Camada | Padrão sem dado do MeDiNa | Uso |
 |---|---|---|
-| Concreto asfáltico | massa específica do MeDiNa (ou 2,40) | tonelagem da mistura (serviço em t) |
+| Concreto asfáltico | 2,40 | tonelagem da mistura (serviço em t) |
 | Britas: BGS, BGTC, macadame, CCR | 1,5 | tonelagem transportada até a pista |
 | Solos / material de 1ª categoria: solo, reforço, solo-cimento, solo-cal, solo-brita | 1,3 | tonelagem transportada até a pista |
 | Tratamentos superficiais e micro (m²) | — | não se aplica |
+
+Mudar um padrão nos parâmetros só altera as camadas sem massa específica no MeDiNa. Trocar o tipo de camada mantém a massa específica do MeDiNa.
 
 Nos serviços medidos em m³, o transporte do material até a pista é calculado como volume × densidade × DMT. Esse valor substitui o coeficiente do SICRO, que é de 2,2 t/m³ na BGS, por exemplo. O transporte dos insumos até a usina continua com os coeficientes do SICRO.
 

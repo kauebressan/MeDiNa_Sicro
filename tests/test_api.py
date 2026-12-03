@@ -40,13 +40,14 @@ def test_fluxo_completo(cliente):
     sug = cliente.post("/api/sugerir", json={"ref": REF, "camadas": camadas, "parametros": params}).get_json()
     assert [i["codigo"] for i in sug["itens"]] == ["4011462", "4011275"]
     assert sug["itens"][0]["teor_ligante_pct"] == 6.0
-    # densidades: CA do MeDiNa (2,4); BGS = britas (1,5 t/m³)
-    assert [i["densidade"] for i in sug["itens"]] == [2.4, 1.5]
+    # densidades = massa específica de cada material no MeDiNa: CA 2,4 e BGS 2,244 g/cm³
+    assert [i["densidade"] for i in sug["itens"]] == [2.4, 2.244]
+    assert [i["densidade_medina"] for i in sug["itens"]] == [2.4, 2.244]
 
     res = cliente.post("/api/orcar", json={"ref": REF, "itens": sug["itens"], "parametros": params}).get_json()
     # execução 539.215,49 + CAP com teor do MeDiNa (1982,4 t x 6 % x R$ 4.500)
-    # + transporte: CA 1982,4 t x 20 km x 0,90 + BGS 1400 m³ x 1,5 t/m³ x 20 km x 0,90
-    transporte = 1982.4 * 20 * 0.90 + 1400 * 1.5 * 20 * 0.90
+    # + transporte: CA 1982,4 t x 20 km x 0,90 + BGS 1400 m³ x 2,244 t/m³ x 20 km x 0,90
+    transporte = 1982.4 * 20 * 0.90 + 1400 * 2.244 * 20 * 0.90
     assert res["custo_direto"] == pytest.approx(539215.49 + transporte + 1982.4 * 0.06 * 4500, abs=0.05)
     assert {l["codigo"] for l in res["ligantes"]} == {"M1943", "M0104"}
 
@@ -54,7 +55,7 @@ def test_fluxo_completo(cliente):
     itens = [dict(i) for i in sug["itens"]]
     itens[1]["densidade"] = 2.0
     res2 = cliente.post("/api/orcar", json={"ref": REF, "itens": itens, "parametros": params}).get_json()
-    assert res2["custo_direto"] - res["custo_direto"] == pytest.approx(1400 * 0.5 * 20 * 0.90, abs=0.05)
+    assert res2["custo_direto"] - res["custo_direto"] == pytest.approx(1400 * (2.0 - 2.244) * 20 * 0.90, abs=0.05)
 
     # troca manual do tipo da camada 2 para BGTC (brita) e para solo
     r = cliente.post("/api/codigo", json={"ref": REF, "tipo": "BGTC", "papel": "base", "parametros": params})

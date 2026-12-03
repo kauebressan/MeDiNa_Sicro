@@ -53,6 +53,7 @@
   #itens td select.tipo { min-width: 200px; }
   .medina b { display: block; font-size: 12px; letter-spacing: .02em; }
   .medina span { color: var(--muted); font-size: 12.5px; }
+  small.origem { display: block; color: var(--muted); font-size: 11px; }
   .metricas { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
   .metrica { border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px 14px; }
   .metrica small { color: var(--muted); font-size: 12.5px; }
@@ -118,9 +119,9 @@
         <select id="faixa_ca"><option>A</option><option>B</option><option selected>C</option><option>D</option></select></label>
       <label>Massa específica do CA (t/m³) – se o MeDiNa não informar
         <input type="text" inputmode="decimal" class="dec" id="densidade_ca" value="2,40"></label>
-      <label>Densidade de britas (t/m³) – BGS, BGTC, macadame
+      <label>Densidade de britas (t/m³) – se o MeDiNa não informar
         <input type="text" inputmode="decimal" class="dec" id="densidade_brita" value="1,50"></label>
-      <label>Densidade de solos / 1ª categoria (t/m³)
+      <label>Densidade de solos / 1ª categoria (t/m³) – se o MeDiNa não informar
         <input type="text" inputmode="decimal" class="dec" id="densidade_solo" value="1,30"></label>
       <label>DMT usina/jazida → pista (km) <input type="text" inputmode="decimal" class="dec" id="dmt_mistura_km" value="0"></label>
       <label>DMT pedreira/areal/fornecedor → usina (km) <input type="text" inputmode="decimal" class="dec" id="dmt_insumos_km" value="0"></label>
@@ -370,7 +371,7 @@ function desenharItens() {
       <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="espessura_cm" value="${fmtCampo(it.espessura_cm, 2)}"></td>
       <td><select class="serv" data-k="codigo">${opcoesServico(it.codigo)}</select></td>
       <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="largura_m" value="${fmtCampo(it.largura_m, 2)}"></td>
-      <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="densidade" value="${fmtCampo(it.densidade, 3)}" placeholder="—" title="t/m³"></td>
+      <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="densidade" value="${fmtCampo(it.densidade, 3)}" placeholder="—" title="${it.densidade_medina ? `t/m³ – massa específica no MeDiNa: ${fmtCampo(it.densidade_medina, 3)} g/cm³` : "t/m³ – padrão dos parâmetros"}">${it.densidade_medina ? `<small class="origem" ${it.densidade === it.densidade_medina ? "" : "hidden"}>MeDiNa</small>` : ""}</td>
       <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="teor_ligante_pct" value="${fmtCampo(it.teor_ligante_pct, 2)}" placeholder="SICRO"></td>
       <td><button class="sec" data-rem="${i}" title="Remover camada">✕</button></td>
     </tr>`).join("");
@@ -383,7 +384,8 @@ async function atualizarCodigo(it) {
     const r = await apiJson("/api/codigo", { ref, tipo: it.tipo, papel: it.papel, material: it.material, parametros: parametros() });
     it.codigo = r.codigo;
     it.tipo_nome = r.tipo_nome;
-    if (S.grupoDens[it.tipo] !== "ca" || !it.densidade) it.densidade = r.densidade;
+    // a massa específica do MeDiNa continua valendo para a camada; serviços em m² (TS, micro) não usam densidade
+    it.densidade = r.densidade === null ? null : (it.densidade_medina || r.densidade);
   } catch (e) { mensagem("#i-msg", e.message, "erro"); }
 }
 
@@ -397,6 +399,8 @@ $("#itens").addEventListener("change", async ev => {
     ev.target.classList.toggle("invalido", Number.isNaN(v));
     if (Number.isNaN(v)) return;
     it[k] = v === null ? (["teor_ligante_pct", "densidade"].includes(k) ? null : 0) : v;
+    const marca = k === "densidade" && tr.querySelector("small.origem");
+    if (marca) marca.hidden = it.densidade !== it.densidade_medina;
   } else if (k === "tipo" || k === "papel") {
     it[k] = ev.target.value;
     if (k === "tipo" && it.tipo === "REFORCO") it.papel = "reforco";
@@ -429,11 +433,12 @@ document.querySelectorAll("#params input, #params select, .check input").forEach
     }
     if (el.id === "origem_agregado" || el.id === "faixa_ca") return S.camadas.length ? sugerir() : calcular();
     if (el.id === "largura_m") { const v = campoNum(el); if (v) S.itens.forEach(it => it.largura_m = v); desenharItens(); }
-    // nova densidade padrão vale para as camadas do grupo (CA, britas ou solos); cada camada continua editável
+    // nova densidade padrão vale para as camadas do grupo (CA, britas ou solos) sem massa específica no MeDiNa;
+    // cada camada continua editável na tabela
     const grupo = { densidade_ca: "ca", densidade_brita: "brita", densidade_solo: "solo" }[el.id];
     if (grupo) {
       const v = campoNum(el);
-      if (v) S.itens.forEach(it => { if (S.grupoDens[it.tipo] === grupo) it.densidade = v; });
+      if (v) S.itens.forEach(it => { if (S.grupoDens[it.tipo] === grupo && !it.densidade_medina) it.densidade = v; });
       desenharItens();
     }
     calcular();

@@ -101,6 +101,10 @@ def _fator_unidade(texto_cabecalho: str) -> float:
 def _nova_camada(numero: str, linhas_material: list[str], esp_txt: str, fator: float,
                  modulo: str = "", poisson: float | None = None) -> Camada | None:
     linhas_material = [l.strip() for l in linhas_material if l and l.strip()]
+    # tipo quebrado em duas linhas: "BRITA GRADUADA TRATADA COM CIMENTO" + "(BGTC)"
+    while (len(linhas_material) > 2 and linhas_material[1].startswith("(")
+           and linhas_material[1] == linhas_material[1].upper()):
+        linhas_material[0:2] = [f"{linhas_material[0]} {linhas_material[1]}"]
     if len(linhas_material) > 1:
         tipo, nome = linhas_material[0], " ".join(linhas_material[1:])
     elif linhas_material and linhas_material[0] == linhas_material[0].upper():

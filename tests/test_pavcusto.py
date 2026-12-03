@@ -70,6 +70,16 @@ def test_texto_do_pdf_medina_2():
     assert c[1].propriedades == {"descricao": "Brita Graduada", "massa_especifica": "2,223"}
 
 
+def test_tipo_do_medina_em_duas_linhas():
+    from pavcusto.medina import _nova_camada
+
+    c = _nova_camada("2", ["BRITA GRADUADA TRATADA COM CIMENTO", "(BGTC)", "Balbo, 1993 c: 80 kg/m³"], "20,0", 1.0)
+    assert c.tipo_medina == "BRITA GRADUADA TRATADA COM CIMENTO (BGTC)" and c.nome == "Balbo, 1993 c: 80 kg/m³"
+    # nome entre parênteses em minúsculas continua sendo nome
+    c = _nova_camada("3", ["MATERIAL GRANULAR", "(Brita C5)", "x"], "20,0", 1.0)
+    assert c.tipo_medina == "MATERIAL GRANULAR"
+
+
 @pytest.mark.skipif(not os.environ.get("MEDINA_PDF"), reason="defina MEDINA_PDF com um relatório real do MeDiNa")
 def test_pdf_real_do_medina():
     c = ler_medina(Path(os.environ["MEDINA_PDF"]))
@@ -198,8 +208,14 @@ def test_orcamento_go_julho_2026():
     itens, avisos = sugerir_itens(ler_medina(EXEMPLO), banco, REF, p)
     assert [i.codigo for i in itens] == ["4011462", "4011275"]
     assert [i.tipo_medina for i in itens] == ["CONCRETO ASFÁLTICO", "MATERIAL GRANULAR"]
-    # massa específica e teor de asfalto vêm do MeDiNa (e não do padrão 2,30)
+    # massa específica e teor de asfalto vêm do MeDiNa (e não dos padrões 2,30 / 1,5)
     assert itens[0].densidade == 2.4 and itens[0].teor_ligante_pct == 6.0
+    assert itens[1].densidade == itens[1].densidade_medina == 2.244
+    # sem massa específica no MeDiNa: padrão do grupo (britas 1,5)
+    camadas = ler_medina(EXEMPLO)
+    camadas[1].propriedades.pop("massa_especifica")
+    sem, _ = sugerir_itens(camadas, banco, REF, p)
+    assert sem[1].densidade == 1.5 and sem[1].densidade_medina is None
     assert any("CAP 30/45" in a for a in avisos)
     res = calcular(itens, banco, REF, p)
     por_cod = {l["codigo"]: l for l in res.linhas if l["codigo"]}

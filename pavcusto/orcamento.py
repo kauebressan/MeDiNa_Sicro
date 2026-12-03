@@ -165,8 +165,8 @@ class Parametros:
     origem_agregado: str = "produzida"     # "produzida" (areia extraída/brita produzida) ou "comercial"
     faixa_ca: str = "C"                    # faixa padrão do CA quando o MeDiNa não informa
     densidade_ca: float = 2.40             # t/m³ (massa específica da mistura compactada)
-    densidade_brita: float = 1.5           # t/m³ – britas (BGS, BGTC, macadame...), para o transporte
-    densidade_solo: float = 1.3            # t/m³ – solos / material de 1ª categoria, para o transporte
+    densidade_brita: float = 1.5           # t/m³ – britas, se o MeDiNa não informar a massa específica
+    densidade_solo: float = 1.3            # t/m³ – solos / 1ª categoria, se o MeDiNa não informar
     imprimacao: str = "asfalto_diluido"    # ou "emulsao"
     incluir_imprimacao: bool = True
     incluir_pintura_ligacao: bool = True
@@ -193,6 +193,7 @@ class ItemCamada:
     tipo_medina: str = ""                  # tipo de camada informado pelo MeDiNa
     nome: str = ""                         # nome do material no MeDiNa
     teor_ligante_pct: float | None = None  # teor de projeto (MeDiNa); None = teor da composição do SICRO
+    densidade_medina: float | None = None  # massa específica (g/cm³ = t/m³) informada no MeDiNa
 
 
 @dataclass
@@ -276,18 +277,20 @@ def sugerir_itens(camadas: list[Camada], banco: BancoSICRO, ref: Referencia,
         if c.espessura_cm <= 0:
             avisos.append(f"Camada {c.numero}: espessura nula no MeDiNa.")
 
+        # Densidade: massa específica do material no MeDiNa (g/cm³ = t/m³); sem ela, o padrão do grupo
+        me = numero_br(props.get("massa_especifica", ""))
+        me = me if me and 1.0 <= me <= 3.5 else None
         densidade, teor = densidade_padrao(tipo, p), None
+        if densidade is not None and me:
+            densidade = me
         if tipo in CA_FAIXAS:
-            me = numero_br(props.get("massa_especifica", ""))
-            if me and 1.5 < me < 3.5:
-                densidade = me
             teor = numero_br(props.get("teor_asfalto", "")) or None
             cap = props.get("tipo_cap", "")
             if cap and not re.search(r"50/70", cap) and tipo == "CA":
                 avisos.append(f"Camada {c.numero}: o MeDiNa indica {cap}; a composição do SICRO usa CAP 50/70. "
                               "Informe no preço do ligante o valor do CAP de projeto.")
         itens.append(ItemCamada(c.numero, c.material, c.espessura_cm, tipo, papel, codigo,
-                                p.largura_m, densidade, True, c.tipo_medina, c.nome, teor))
+                                p.largura_m, densidade, True, c.tipo_medina, c.nome, teor, me))
     return itens, avisos
 
 
