@@ -47,6 +47,8 @@ def salvar_xlsx(res: Resultado, itens: list[ItemCamada], p: Parametros, destino:
         ["Referência SICRO", res.referencia.rotulo],
         ["Largura pavimentada (m)", p.largura_m],
         ["Origem dos agregados", p.origem_agregado],
+        ["Densidade padrão – britas (t/m³)", p.densidade_brita],
+        ["Densidade padrão – solos / 1ª categoria (t/m³)", p.densidade_solo],
         ["DMT usina/jazida → pista (km)", p.dmt_mistura_km],
         ["DMT pedreira/areal/fornecedor → usina (km)", p.dmt_insumos_km],
         ["Tipo de via no transporte", TIPOS_RODOVIA[p.tipo_rodovia]],

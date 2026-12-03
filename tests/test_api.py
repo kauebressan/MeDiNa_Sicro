@@ -40,20 +40,51 @@ def test_fluxo_completo(cliente):
     sug = cliente.post("/api/sugerir", json={"ref": REF, "camadas": camadas, "parametros": params}).get_json()
     assert [i["codigo"] for i in sug["itens"]] == ["4011462", "4011275"]
     assert sug["itens"][0]["teor_ligante_pct"] == 6.0
+    # densidades: CA do MeDiNa (2,4); BGS = britas (1,5 t/m³)
+    assert [i["densidade"] for i in sug["itens"]] == [2.4, 1.5]
 
     res = cliente.post("/api/orcar", json={"ref": REF, "itens": sug["itens"], "parametros": params}).get_json()
-    # execução 539.215,49 + transporte 91.123,20 + CAP com teor do MeDiNa (1982,4 t x 6 % x R$ 4.500)
-    assert res["custo_direto"] == pytest.approx(539215.49 + 91123.20 + 1982.4 * 0.06 * 4500, abs=0.05)
+    # execução 539.215,49 + CAP com teor do MeDiNa (1982,4 t x 6 % x R$ 4.500)
+    # + transporte: CA 1982,4 t x 20 km x 0,90 + BGS 1400 m³ x 1,5 t/m³ x 20 km x 0,90
+    transporte = 1982.4 * 20 * 0.90 + 1400 * 1.5 * 20 * 0.90
+    assert res["custo_direto"] == pytest.approx(539215.49 + transporte + 1982.4 * 0.06 * 4500, abs=0.05)
     assert {l["codigo"] for l in res["ligantes"]} == {"M1943", "M0104"}
 
-    # troca manual do tipo da camada 2 para BGTC
+    # densidade alterada manualmente na camada de BGS
+    itens = [dict(i) for i in sug["itens"]]
+    itens[1]["densidade"] = 2.0
+    res2 = cliente.post("/api/orcar", json={"ref": REF, "itens": itens, "parametros": params}).get_json()
+    assert res2["custo_direto"] - res["custo_direto"] == pytest.approx(1400 * 0.5 * 20 * 0.90, abs=0.05)
+
+    # troca manual do tipo da camada 2 para BGTC (brita) e para solo
     r = cliente.post("/api/codigo", json={"ref": REF, "tipo": "BGTC", "papel": "base", "parametros": params})
-    assert r.get_json()["codigo"] == "4011277"
+    assert r.get_json()["codigo"] == "4011277" and r.get_json()["densidade"] == 1.5
+    r = cliente.post("/api/codigo", json={"ref": REF, "tipo": "SOLO", "papel": "sub-base", "parametros": params})
+    assert r.get_json()["densidade"] == 1.3
+    r = cliente.post("/api/codigo", json={"ref": REF, "tipo": "TSD", "papel": "revestimento", "parametros": params})
+    assert r.get_json()["densidade"] is None
 
     x = cliente.post("/api/xlsx", json={"ref": REF, "itens": sug["itens"], "parametros": params})
     assert x.status_code == 200
     wb = load_workbook(io.BytesIO(x.data))
     assert wb.sheetnames == ["Resumo", "Orçamento por km", "Camadas MeDiNa", "Ligantes"]
+
+
+def test_download_usa_busca_na_pasta_do_mes(cliente, monkeypatch):
+    """Sem URL informada, a API deve usar descobrir_url (acha .zip antigos e versões revisadas)."""
+    import api.index as mod
+
+    chamadas = {}
+    monkeypatch.setattr(mod, "descobrir_url", lambda uf, ano, mes: "https://www.gov.br/dnit/x/go-01-2025.zip")
+
+    def falso(uf, ano, mes, url=None, **_):
+        chamadas["url"] = url
+        from pavcusto.sicro import Referencia
+        return Referencia(uf, ano, mes)
+
+    monkeypatch.setattr(mod.repo.gravavel, "baixar_e_importar", falso)
+    r = cliente.post("/api/referencias", json={"uf": "GO", "ano": 2025, "mes": 1})
+    assert r.status_code == 200 and chamadas["url"].endswith("go-01-2025.zip")
 
 
 def test_servicos_e_erros(cliente):

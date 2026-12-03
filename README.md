@@ -15,13 +15,18 @@ O programa lê a estrutura dimensionada no **MeDiNa**, que é o relatório em HT
 
 ## Deploy no Vercel
 
-1. **Embuta as referências que vão ficar disponíveis**, porque o disco do Vercel é somente leitura. Cada referência ocupa cerca de 6 MB:
+1. **Embuta as referências que vão ficar disponíveis**, porque o disco do Vercel é somente leitura. O repositório já traz **julho/2026 dos 27 estados** em `dados_web/`. Cada arquivo é compacto (~0,3 MB): guarda só os serviços de pavimentação (4011xxx), as atividades auxiliares que eles usam e as composições de transporte. Para acrescentar ou atualizar:
    ```powershell
    python -m pip install -r requirements-local.txt
-   python -m pavcusto baixar --uf GO --ano 2026 --mes 7
-   python -m pavcusto exportar-web --uf GO --ano 2026 --mes 7   # grava dados_web/go-07-2026.db
+   # um trimestre para todos os estados (pula os que já estão no banco; tenta 3 vezes cada)
+   python -m pavcusto baixar-todas --ano 2026 --mes 10
+   # ou um estado/mês específico, inclusive antigo
+   python -m pavcusto baixar --uf GO --ano 2023 --mes 1
+   python -m pavcusto exportar-web --uf GO --ano 2023 --mes 1   # grava dados_web/go-01-2023.db
    ```
-   Repita o par `baixar`/`exportar-web` para cada estado e mês que quiser oferecer. A pasta `dados_web/` precisa ir junto no deploy. Ela **não** está no `.gitignore`.
+   A pasta `dados_web/` precisa ir junto no deploy. Ela **não** está no `.gitignore`.
+
+   **Referências antigas:** até janeiro/2025 o DNIT publicava em `.zip`. Desde então publica em `.7z`, e alguns meses têm versão "revisado". O programa lê a página do mês no portal, encontra o arquivo certo e prefere a versão revisada quando ela existe.
 2. **Suba o projeto** pelo painel do Vercel (*Add New → Project*, importando o repositório) ou pela CLI (`vercel deploy`). Não há etapa de build:
    - o Vercel serve `public/` como site estático;
    - o Vercel instala o `requirements.txt` na função `api/index.py`;
@@ -90,6 +95,19 @@ Da seção **"Estrutura do pavimento"** o programa lê o número da camada, o ti
 Da seção **"Materiais"** ele lê a massa específica, o teor de asfalto, a faixa granulométrica, o tipo de CAP e a descrição do material.
 
 No concreto asfáltico, a massa específica do MeDiNa vira a densidade usada para calcular a tonelagem. O teor de asfalto substitui o teor da composição do SICRO no cálculo do CAP. Os dois campos podem ser editados na tabela de camadas.
+
+### Densidade das camadas e transporte
+
+Cada camada tem uma densidade em t/m³, editável na tabela. Os valores padrão vêm dos parâmetros:
+
+| Camada | Padrão | Uso |
+|---|---|---|
+| Concreto asfáltico | massa específica do MeDiNa (ou 2,40) | tonelagem da mistura (serviço em t) |
+| Britas: BGS, BGTC, macadame, CCR | 1,5 | tonelagem transportada até a pista |
+| Solos / material de 1ª categoria: solo, reforço, solo-cimento, solo-cal, solo-brita | 1,3 | tonelagem transportada até a pista |
+| Tratamentos superficiais e micro (m²) | — | não se aplica |
+
+Nos serviços medidos em m³, o transporte do material até a pista é calculado como volume × densidade × DMT. Esse valor substitui o coeficiente do SICRO, que é de 2,2 t/m³ na BGS, por exemplo. O transporte dos insumos até a usina continua com os coeficientes do SICRO.
 
 Os números usam vírgula decimal, tanto na tela quanto na linha de comando (ex.: `--largura 7,2`).
 

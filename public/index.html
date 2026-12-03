@@ -73,10 +73,11 @@
   <section>
     <h2><span class="n">1</span>Data-base (SICRO)</h2>
     <div class="linha">
-      <label style="min-width:260px">Referência do orçamento <select id="ref"></select></label>
+      <label style="min-width:240px">Estado <select id="ref-uf"></select></label>
+      <label style="min-width:200px">Mês de referência <select id="ref-per"></select></label>
     </div>
     <details id="det-baixar">
-      <summary>Baixar outra referência do portal do DNIT</summary>
+      <summary>Baixar outra referência do portal do DNIT (inclusive meses anteriores)</summary>
       <div class="grade" style="margin-top:10px">
         <label>Estado <select id="b-uf"></select></label>
         <label>Ano <input type="number" id="b-ano" min="2017" max="2100" value="2026"></label>
@@ -87,7 +88,9 @@
       <div class="linha" style="margin-top:10px">
         <button id="b-btn">Baixar e importar</button>
       </div>
-      <p class="dica">Na nuvem, a referência baixada fica num disco temporário e se perde quando o servidor reinicia.
+      <p class="dica">Referências antigas (publicadas em .zip) e versões revisadas são encontradas automaticamente na
+        página do mês no portal do DNIT.
+        Na nuvem, a referência baixada fica num disco temporário e se perde quando o servidor reinicia.
         Para mantê-la, gere o arquivo localmente com <code>python -m pavcusto exportar-web</code> e inclua-o no deploy.</p>
       <div id="b-msg"></div>
     </details>
@@ -115,6 +118,10 @@
         <select id="faixa_ca"><option>A</option><option>B</option><option selected>C</option><option>D</option></select></label>
       <label>Massa específica do CA (t/m³) – se o MeDiNa não informar
         <input type="text" inputmode="decimal" class="dec" id="densidade_ca" value="2,40"></label>
+      <label>Densidade de britas (t/m³) – BGS, BGTC, macadame
+        <input type="text" inputmode="decimal" class="dec" id="densidade_brita" value="1,50"></label>
+      <label>Densidade de solos / 1ª categoria (t/m³)
+        <input type="text" inputmode="decimal" class="dec" id="densidade_solo" value="1,30"></label>
       <label>DMT usina/jazida → pista (km) <input type="text" inputmode="decimal" class="dec" id="dmt_mistura_km" value="0"></label>
       <label>DMT pedreira/areal/fornecedor → usina (km) <input type="text" inputmode="decimal" class="dec" id="dmt_insumos_km" value="0"></label>
       <label>Via do transporte <select id="tipo_rodovia"></select></label>
@@ -147,8 +154,10 @@
     </div>
     <div class="linha" style="margin-top:10px"><button class="sec" id="add">+ Adicionar camada</button></div>
     <p class="dica">O tipo de camada vem do MeDiNa; troque-o na lista se quiser outro material – o serviço do SICRO é
-      ajustado automaticamente e também pode ser escolhido à mão. A densidade só entra nos serviços medidos em tonelada (CA)
-      e o teor de ligante substitui o teor da composição do SICRO no cálculo do CAP (vazio = teor do SICRO).
+      ajustado automaticamente e também pode ser escolhido à mão. Densidade: no CA dá a tonelagem da mistura; nas
+      bases, sub-bases e reforço (m³) dá a tonelagem transportada até a pista (britas 1,5 e solos 1,3 t/m³, editáveis);
+      não se aplica a tratamentos superficiais (m²). O teor de ligante substitui o teor da composição do SICRO no
+      cálculo do CAP (vazio = teor do SICRO).
       Imprimação, pintura de ligação, cura e regularização são acrescentadas conforme a sequência das camadas.</p>
     <div id="i-msg"></div>
   </section>
@@ -213,7 +222,7 @@ function mensagens(alvo, lista, tipo = "aviso") {
 }
 
 function refAtual() {
-  const v = $("#ref").value;
+  const v = $("#ref-per").value;
   if (!v) return null;
   const [uf, ano, mes] = v.split("|");
   return { uf, ano: +ano, mes: +mes };
@@ -228,9 +237,12 @@ function campoNum(el, padrao = 0) {
 
 function parametros() {
   const p = {};
-  for (const id of ["largura_m", "densidade_ca", "dmt_mistura_km", "dmt_insumos_km", "bdi_pct"]) p[id] = campoNum($("#" + id));
+  for (const id of ["largura_m", "densidade_ca", "densidade_brita", "densidade_solo", "dmt_mistura_km", "dmt_insumos_km", "bdi_pct"])
+    p[id] = campoNum($("#" + id));
   if (!p.largura_m) p.largura_m = 7;
   if (!p.densidade_ca) p.densidade_ca = 2.4;
+  if (!p.densidade_brita) p.densidade_brita = 1.5;
+  if (!p.densidade_solo) p.densidade_solo = 1.3;
   for (const id of ["origem_agregado", "faixa_ca", "tipo_rodovia", "imprimacao"]) p[id] = $("#" + id).value;
   p.incluir_imprimacao = p.incluir_pintura_ligacao = $("#incluir_imprimacao").checked;
   p.incluir_cura = $("#incluir_cura").checked;
@@ -243,6 +255,9 @@ function parametros() {
 async function iniciar() {
   const d = await apiJson("/api/estados");
   S.tipos = d.tipos;
+  S.meses = d.meses;
+  S.nomesUf = Object.fromEntries(d.estados.map(e => [e.uf, e.nome]));
+  S.grupoDens = Object.fromEntries(d.tipos.map(t => [t.tipo, t.grupo_densidade]));
   $("#b-uf").innerHTML = d.estados.map(e => `<option value="${e.uf}" ${e.uf === "GO" ? "selected" : ""}>${e.uf} – ${esc(e.nome)}</option>`).join("");
   $("#b-mes").innerHTML = d.meses_sicro.map(m => `<option value="${m}" ${m === 7 ? "selected" : ""}>${d.meses[m - 1]}</option>`).join("");
   $("#tipo_rodovia").innerHTML = ["P", "RP", "LN"].map(k => `<option value="${k}">${esc(d.rodovias[k])}</option>`).join("");
@@ -251,12 +266,24 @@ async function iniciar() {
 
 async function carregarReferencias(selecionar) {
   S.refs = await apiJson("/api/referencias");
-  $("#ref").innerHTML = S.refs.length
-    ? S.refs.map(r => `<option value="${r.uf}|${r.ano}|${r.mes}">${esc(r.rotulo)}${r.fonte === "baixada" ? " (baixada)" : ""}</option>`).join("")
+  const ufs = [...new Set(S.refs.map(r => r.uf))].sort();
+  const anterior = selecionar ? selecionar.split("|")[0] : $("#ref-uf").value || "GO";
+  $("#ref-uf").innerHTML = ufs.length
+    ? ufs.map(uf => `<option value="${uf}">${uf} – ${esc(S.nomesUf[uf] || uf)}</option>`).join("")
     : `<option value="">Nenhuma referência disponível</option>`;
-  if (selecionar) $("#ref").value = selecionar;
+  if (ufs.includes(anterior)) $("#ref-uf").value = anterior;
+  preencherPeriodos(selecionar);
   $("#det-baixar").open = !S.refs.length;
   await trocarReferencia();
+}
+
+// meses disponíveis do estado escolhido, do mais recente para o mais antigo
+function preencherPeriodos(selecionar) {
+  const uf = $("#ref-uf").value;
+  const lista = S.refs.filter(r => r.uf === uf).sort((a, b) => b.ano - a.ano || b.mes - a.mes);
+  $("#ref-per").innerHTML = lista.map(r =>
+    `<option value="${r.uf}|${r.ano}|${r.mes}">${esc(S.meses[r.mes - 1])}/${r.ano}${r.fonte === "baixada" ? " (baixada)" : ""}</option>`).join("");
+  if (selecionar && lista.some(r => `${r.uf}|${r.ano}|${r.mes}` === selecionar)) $("#ref-per").value = selecionar;
 }
 
 async function trocarReferencia() {
@@ -277,7 +304,8 @@ $("#b-btn").onclick = async () => {
   } catch (e) { mensagem("#b-msg", e.message, "erro"); }
   $("#b-btn").disabled = false;
 };
-$("#ref").onchange = trocarReferencia;
+$("#ref-uf").onchange = () => { preencherPeriodos(); trocarReferencia(); };
+$("#ref-per").onchange = trocarReferencia;
 
 // ------------------------------------------------------------------ MeDiNa
 $("#arquivo").onchange = async ev => {
@@ -342,7 +370,7 @@ function desenharItens() {
       <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="espessura_cm" value="${fmtCampo(it.espessura_cm, 2)}"></td>
       <td><select class="serv" data-k="codigo">${opcoesServico(it.codigo)}</select></td>
       <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="largura_m" value="${fmtCampo(it.largura_m, 2)}"></td>
-      <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="densidade" value="${fmtCampo(it.densidade, 3)}"></td>
+      <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="densidade" value="${fmtCampo(it.densidade, 3)}" placeholder="—" title="t/m³"></td>
       <td class="num"><input type="text" inputmode="decimal" class="dec" data-k="teor_ligante_pct" value="${fmtCampo(it.teor_ligante_pct, 2)}" placeholder="SICRO"></td>
       <td><button class="sec" data-rem="${i}" title="Remover camada">✕</button></td>
     </tr>`).join("");
@@ -355,6 +383,7 @@ async function atualizarCodigo(it) {
     const r = await apiJson("/api/codigo", { ref, tipo: it.tipo, papel: it.papel, material: it.material, parametros: parametros() });
     it.codigo = r.codigo;
     it.tipo_nome = r.tipo_nome;
+    if (S.grupoDens[it.tipo] !== "ca" || !it.densidade) it.densidade = r.densidade;
   } catch (e) { mensagem("#i-msg", e.message, "erro"); }
 }
 
@@ -367,7 +396,7 @@ $("#itens").addEventListener("change", async ev => {
     const v = lerNum(ev.target.value);
     ev.target.classList.toggle("invalido", Number.isNaN(v));
     if (Number.isNaN(v)) return;
-    it[k] = v === null ? (k === "teor_ligante_pct" ? null : 0) : v;
+    it[k] = v === null ? (["teor_ligante_pct", "densidade"].includes(k) ? null : 0) : v;
   } else if (k === "tipo" || k === "papel") {
     it[k] = ev.target.value;
     if (k === "tipo" && it.tipo === "REFORCO") it.papel = "reforco";
@@ -387,7 +416,7 @@ $("#add").onclick = () => {
   const p = parametros();
   S.itens.push({ incluir: true, camada: String(S.itens.length + 1), material: "", tipo_medina: "", nome: "",
                  tipo: "", tipo_nome: "", papel: "base", espessura_cm: 10, codigo: null,
-                 largura_m: p.largura_m, densidade: p.densidade_ca, teor_ligante_pct: null });
+                 largura_m: p.largura_m, densidade: null, teor_ligante_pct: null });
   desenharItens();
 };
 
@@ -400,6 +429,13 @@ document.querySelectorAll("#params input, #params select, .check input").forEach
     }
     if (el.id === "origem_agregado" || el.id === "faixa_ca") return S.camadas.length ? sugerir() : calcular();
     if (el.id === "largura_m") { const v = campoNum(el); if (v) S.itens.forEach(it => it.largura_m = v); desenharItens(); }
+    // nova densidade padrão vale para as camadas do grupo (CA, britas ou solos); cada camada continua editável
+    const grupo = { densidade_ca: "ca", densidade_brita: "brita", densidade_solo: "solo" }[el.id];
+    if (grupo) {
+      const v = campoNum(el);
+      if (v) S.itens.forEach(it => { if (S.grupoDens[it.tipo] === grupo) it.densidade = v; });
+      desenharItens();
+    }
     calcular();
   });
 });

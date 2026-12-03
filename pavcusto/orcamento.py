@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 
 from .medina import Camada, normalizar, numero_br
-from .sicro import BancoSICRO, Referencia
+from .sicro import TKM_PADRAO, BancoSICRO, Referencia
 
 # ----------------------------------------------------------------------------- catálogo
 # Códigos de serviço do SICRO (iguais em todas as UFs). Pares: (comercial, produzida)
@@ -73,6 +73,12 @@ NOMES_TIPO = {
 TIPOS_ESCOLHA = ["CA", "CA_POLIMERO", "CA_BORRACHA", "TSS", "TSD", "TST", "MICRO", "BGS", "BGTC", "MACADAME_SECO",
                  "MACADAME_HIDRAULICO", "SOLO_BRITA", "SOLO_CIMENTO", "SOLO_MELHORADO_CIMENTO", "SOLO_CAL", "CCR",
                  "SOLO", "REFORCO"]
+# Grupos para a densidade padrão (t/m³) usada no transporte e, no CA, na tonelagem
+GRUPO_DENSIDADE = {
+    **{t: "ca" for t in ("CA", "CA_POLIMERO", "CA_BORRACHA")},
+    **{t: "brita" for t in ("BGS", "BGTC", "MACADAME_SECO", "MACADAME_HIDRAULICO", "CCR")},
+    **{t: "solo" for t in ("SOLO", "REFORCO", "SOLO_CIMENTO", "SOLO_MELHORADO_CIMENTO", "SOLO_CAL", "SOLO_BRITA")},
+}
 CUSTO_TKM = {"LN": "cod_ln", "RP": "cod_rp", "P": "cod_p"}
 TIPOS_RODOVIA = {"P": "Pavimentada", "RP": "Revestimento primário", "LN": "Leito natural"}
 
@@ -159,6 +165,8 @@ class Parametros:
     origem_agregado: str = "produzida"     # "produzida" (areia extraída/brita produzida) ou "comercial"
     faixa_ca: str = "C"                    # faixa padrão do CA quando o MeDiNa não informa
     densidade_ca: float = 2.40             # t/m³ (massa específica da mistura compactada)
+    densidade_brita: float = 1.5           # t/m³ – britas (BGS, BGTC, macadame...), para o transporte
+    densidade_solo: float = 1.3            # t/m³ – solos / material de 1ª categoria, para o transporte
     imprimacao: str = "asfalto_diluido"    # ou "emulsao"
     incluir_imprimacao: bool = True
     incluir_pintura_ligacao: bool = True
@@ -180,7 +188,7 @@ class ItemCamada:
     papel: str
     codigo: str | None
     largura_m: float
-    densidade: float
+    densidade: float | None                # t/m³: tonelagem do CA e transporte dos serviços em m³
     incluir: bool = True
     tipo_medina: str = ""                  # tipo de camada informado pelo MeDiNa
     nome: str = ""                         # nome do material no MeDiNa
@@ -218,6 +226,12 @@ def fmt_br(v: float, casas: int | None = None) -> str:
     """Número no formato brasileiro (vírgula decimal, ponto de milhar)."""
     s = f"{v:,.{casas}f}" if casas is not None else f"{v:,g}"
     return s.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def densidade_padrao(tipo: str, p: Parametros) -> float | None:
+    """Densidade inicial da camada; None para serviços medidos em m² (TS, micro)."""
+    grupo = GRUPO_DENSIDADE.get(tipo)
+    return {"ca": p.densidade_ca, "brita": p.densidade_brita, "solo": p.densidade_solo}.get(grupo)
 
 
 def papel_da_posicao(tipo: str, n_inferiores: int) -> str:
@@ -262,7 +276,7 @@ def sugerir_itens(camadas: list[Camada], banco: BancoSICRO, ref: Referencia,
         if c.espessura_cm <= 0:
             avisos.append(f"Camada {c.numero}: espessura nula no MeDiNa.")
 
-        densidade, teor = p.densidade_ca, None
+        densidade, teor = densidade_padrao(tipo, p), None
         if tipo in CA_FAIXAS:
             me = numero_br(props.get("massa_especifica", ""))
             if me and 1.5 < me < 3.5:
@@ -307,7 +321,7 @@ def _explodir(banco: BancoSICRO, ref: Referencia, codigo: str, fator: float, niv
 
 def _linhas_servico(banco: BancoSICRO, ref: Referencia, p: Parametros, camada: str, grupo: str,
                     codigo: str, quantidade: float, ligantes: dict, avisos: list,
-                    teor_pct: float | None = None) -> list[dict]:
+                    teor_pct: float | None = None, densidade_transporte: float | None = None) -> list[dict]:
     comp = banco.composicao(ref, codigo)
     if not comp:
         avisos.append(f"Serviço {codigo} não encontrado em {ref.rotulo}.")
@@ -336,6 +350,18 @@ def _linhas_servico(banco: BancoSICRO, ref: Referencia, p: Parametros, camada: s
 
     # Momentos de transporte
     campo = CUSTO_TKM[p.tipo_rodovia]
+    nota_dens = ""
+    if densidade_transporte and _unidade(comp["unidade"]) == "m3":
+        # Tonelagem do material levado à pista = volume x densidade da camada (informada pelo usuário),
+        # no lugar do coeficiente do SICRO; mantém a proporção entre os itens de transporte do SICRO.
+        alvo = quantidade * densidade_transporte
+        nivel0 = sum(q for n, _t, q in transportes if n == 0)
+        if nivel0 > 0:
+            transportes = [(n, t, q * alvo / nivel0 if n == 0 else q) for n, t, q in transportes]
+        else:
+            transportes = [(0, {"codigo": "", "cod_ln": TKM_PADRAO["LN"], "cod_rp": TKM_PADRAO["RP"],
+                                "cod_p": TKM_PADRAO["P"]}, alvo)] + transportes
+        nota_dens = f" ({fmt_br(alvo, 0)} t; densidade {fmt_br(densidade_transporte)} t/m³)"
     acum = {"mistura": [0.0, 0.0], "insumos": [0.0, 0.0]}   # [tkm, custo]
     for nivel, t, qtd_t in transportes:
         # nível 0: o próprio serviço recebe o material (usina/jazida -> pista);
@@ -353,7 +379,8 @@ def _linhas_servico(banco: BancoSICRO, ref: Referencia, p: Parametros, camada: s
     for cat, (tkm, total) in acum.items():
         if tkm > 0:
             linhas.append(dict(camada=camada, grupo=grupo, natureza="Transporte", codigo="",
-                               descricao=f"{rotulos[cat]} – {TIPOS_RODOVIA[p.tipo_rodovia].lower()}",
+                               descricao=f"{rotulos[cat]} – {TIPOS_RODOVIA[p.tipo_rodovia].lower()}"
+                                         + (nota_dens if cat == "mistura" else ""),
                                unidade="tkm", quantidade=tkm, custo_unitario=total / tkm,
                                custo_total=total, origem="SICRO (momento de transporte)"))
     return linhas
@@ -389,10 +416,10 @@ def calcular(itens: list[ItemCamada], banco: BancoSICRO, ref: Referencia, p: Par
         validos.append((it, comp, familia(comp["descricao"])))
 
     for it, comp, _fam in validos:
-        qtd = quantidade_por_km(comp["unidade"], it.espessura_cm, it.largura_m, it.densidade)
+        qtd = quantidade_por_km(comp["unidade"], it.espessura_cm, it.largura_m, it.densidade or p.densidade_ca)
         grupo = f"Camada {it.camada} – {fmt_br(it.espessura_cm)} cm"
         linhas += _linhas_servico(banco, ref, p, it.camada, grupo, it.codigo, qtd, ligantes, avisos,
-                                  it.teor_ligante_pct)
+                                  it.teor_ligante_pct, it.densidade)
 
     # Serviços complementares definidos pela sequência das camadas
     for (sup, _c1, f_sup), (inf, _c2, f_inf) in zip(validos, validos[1:]):

@@ -150,6 +150,30 @@ def test_url_e_meses_trimestrais():
         baixar("GO", 2026, 5)
 
 
+def test_densidade_padrao():
+    from pavcusto.orcamento import densidade_padrao
+
+    p = Parametros()
+    assert densidade_padrao("BGS", p) == 1.5 and densidade_padrao("MACADAME_SECO", p) == 1.5
+    assert densidade_padrao("SOLO", p) == 1.3 and densidade_padrao("REFORCO", p) == 1.3
+    assert densidade_padrao("CA", p) == 2.4 and densidade_padrao("TSD", p) is None
+    assert densidade_padrao("BGS", Parametros(densidade_brita=1.8)) == 1.8
+
+
+def test_pacote_zip(tmp_path):
+    import zipfile
+
+    from pavcusto.sicro import _Pacote
+
+    arq = tmp_path / "go-01-2025.zip"
+    with zipfile.ZipFile(arq, "w") as z:
+        z.writestr("GO 01-2025 Relatório Sintético de Composições de Custos.xlsx", b"conteudo")
+    pac = _Pacote(arq)
+    assert pac.zip and pac.nomes() == ["GO 01-2025 Relatório Sintético de Composições de Custos.xlsx"]
+    saida = pac.extrair(pac.nomes(), tmp_path)
+    assert list(saida.values())[0].read_bytes() == b"conteudo"
+
+
 def test_tipo_escolhido_manualmente():
     from pavcusto.orcamento import TIPOS_ESCOLHA, codigo_para
 

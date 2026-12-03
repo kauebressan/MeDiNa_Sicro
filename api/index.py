@@ -27,10 +27,10 @@ if str(RAIZ) not in sys.path:
 
 from pavcusto.exportar import salvar_xlsx  # noqa: E402
 from pavcusto.medina import Camada, ler_medina  # noqa: E402
-from pavcusto.orcamento import (NOMES_TIPO, TIPOS_ESCOLHA, TIPOS_RODOVIA, ItemCamada, Parametros,  # noqa: E402
-                                calcular, codigo_para, sugerir_itens)
+from pavcusto.orcamento import (GRUPO_DENSIDADE, NOMES_TIPO, TIPOS_ESCOLHA, TIPOS_RODOVIA,  # noqa: E402
+                                ItemCamada, Parametros, calcular, codigo_para, densidade_padrao, sugerir_itens)
 from pavcusto.sicro import (ESTADOS, MESES, MESES_SICRO, Referencia, ReferenciaIndisponivel,  # noqa: E402
-                            Repositorio, url_sicro)
+                            Repositorio, descobrir_url)
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024   # limite de corpo do Vercel é 4,5 MB
@@ -84,7 +84,8 @@ def _banco(ref: Referencia):
 def _parametros(d: dict | None) -> Parametros:
     campos = {f.name for f in fields(Parametros)}
     kw = {k: v for k, v in (d or {}).items() if k in campos and v is not None}
-    for k in ("largura_m", "densidade_ca", "dmt_mistura_km", "dmt_insumos_km", "bdi_pct"):
+    for k in ("largura_m", "densidade_ca", "densidade_brita", "densidade_solo", "dmt_mistura_km", "dmt_insumos_km",
+              "bdi_pct"):
         if k in kw:
             kw[k] = float(kw[k])
     kw["precos_ligante"] = {str(c).upper(): float(v) for c, v in (kw.get("precos_ligante") or {}).items()
@@ -102,7 +103,8 @@ def _itens(lista) -> list[ItemCamada]:
                 camada=str(it.get("camada") or n), material=str(it.get("material") or ""),
                 espessura_cm=float(it["espessura_cm"]), tipo=str(it.get("tipo") or ""),
                 papel=str(it.get("papel") or ""), codigo=(str(it["codigo"]) if it.get("codigo") else None),
-                largura_m=float(it.get("largura_m") or 7.0), densidade=float(it.get("densidade") or 2.4),
+                largura_m=float(it.get("largura_m") or 7.0),
+                densidade=float(it["densidade"]) if it.get("densidade") else None,
                 incluir=bool(it.get("incluir", True)), tipo_medina=str(it.get("tipo_medina") or ""),
                 nome=str(it.get("nome") or ""),
                 teor_ligante_pct=float(it["teor_ligante_pct"]) if it.get("teor_ligante_pct") else None))
@@ -131,7 +133,8 @@ def _resultado_json(res) -> dict:
 def estados():
     return jsonify(estados=[{"uf": uf, "nome": v[2]} for uf, v in sorted(ESTADOS.items())],
                    meses=MESES, meses_sicro=list(MESES_SICRO), rodovias=TIPOS_RODOVIA,
-                   tipos=[{"tipo": t, "nome": NOMES_TIPO[t]} for t in TIPOS_ESCOLHA])
+                   tipos=[{"tipo": t, "nome": NOMES_TIPO[t], "grupo_densidade": GRUPO_DENSIDADE.get(t)}
+                          for t in TIPOS_ESCOLHA])
 
 
 @app.post("/api/codigo")
@@ -143,10 +146,11 @@ def codigo():
     if tipo not in TIPOS_ESCOLHA:
         raise ErroAPI("Tipo de camada inválido.")
     texto = " ".join(str(d.get(k) or "") for k in ("material", "faixa"))
-    cod = codigo_para(tipo, str(d.get("papel") or "base"), texto, _parametros(d.get("parametros")))
+    p = _parametros(d.get("parametros"))
+    cod = codigo_para(tipo, str(d.get("papel") or "base"), texto, p)
     if cod and not _banco(ref).composicao(ref, cod):
         cod = None
-    return jsonify(codigo=cod, tipo_nome=NOMES_TIPO[tipo])
+    return jsonify(codigo=cod, tipo_nome=NOMES_TIPO[tipo], densidade=densidade_padrao(tipo, p))
 
 
 @app.get("/api/referencias")
@@ -164,7 +168,8 @@ def baixar_referencia():
     url = (d.get("url") or "").strip()
     if not url and ref.mes not in MESES_SICRO:
         raise ErroAPI("O SICRO é trimestral: escolha janeiro, abril, julho ou outubro.")
-    url = url or url_sicro(ref.uf, ref.ano, ref.mes)
+    # Sem URL informada, procura o arquivo na página do mês (.7z, .zip antigo ou versão revisada)
+    url = url or descobrir_url(ref.uf, ref.ano, ref.mes)
     if not url.startswith("https://www.gov.br/dnit/"):
         raise ErroAPI("Por segurança, só são aceitos endereços do portal do DNIT (https://www.gov.br/dnit/...).")
     try:

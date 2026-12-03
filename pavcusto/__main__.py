@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from .exportar import salvar_xlsx
@@ -18,7 +19,8 @@ from .medina import ler_medina
 from .orcamento import NOMES_TIPO, Parametros, calcular, sugerir_itens
 from .medina import numero_br
 from .orcamento import fmt_br
-from .sicro import DIR_EMBUTIDOS, ESTADOS, MESES_SICRO, BancoSICRO, Referencia, url_sicro
+from .sicro import (DIR_EMBUTIDOS, ESTADOS, MESES_SICRO, BancoSICRO, Referencia, ReferenciaIndisponivel,
+                    descobrir_url)
 
 
 def _brl(v: float) -> str:
@@ -60,6 +62,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("referencias", help="lista as referências do banco")
     s = sub.add_parser("exportar-web", help="grava a referência em dados_web/ para embutir no deploy (Vercel)")
     ref_args(s)
+    s = sub.add_parser("baixar-todas", help="baixa a mesma referência para todos os estados (e exporta para a web)")
+    s.add_argument("--ano", type=int, required=True)
+    s.add_argument("--mes", type=int, required=True, choices=MESES_SICRO, metavar="{1,4,7,10}")
+    s.add_argument("--ufs", nargs="*", choices=sorted(ESTADOS), help="só estes estados (padrão: todos)")
+    s.add_argument("--sem-exportar", action="store_true", help="não gravar em dados_web/")
+    s.add_argument("--tentativas", type=int, default=3)
 
     s = sub.add_parser("orcar", help="custo por km da estrutura do MeDiNa")
     ref_args(s)
@@ -68,7 +76,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--origem", choices=["produzida", "comercial"], default="produzida",
                    help="agregados produzidos/extraídos ou comerciais")
     s.add_argument("--faixa", choices=list("ABCD"), default="C", help="faixa do CA se o MeDiNa não informar")
-    s.add_argument("--densidade", type=_float_br, default=2.40, help="massa específica do CA, t/m³")
+    s.add_argument("--densidade", type=_float_br, default=2.40,
+                   help="massa específica do CA, t/m³ (se o MeDiNa não informar)")
+    s.add_argument("--densidade-brita", type=_float_br, default=1.5, help="britas, t/m³ (transporte)")
+    s.add_argument("--densidade-solo", type=_float_br, default=1.3, help="solos / 1ª categoria, t/m³ (transporte)")
     s.add_argument("--imprimacao", choices=["asfalto_diluido", "emulsao"], default="asfalto_diluido")
     s.add_argument("--dmt-mistura", type=_float_br, default=0.0, help="DMT usina/jazida → pista, km")
     s.add_argument("--dmt-insumos", type=_float_br, default=0.0, help="DMT pedreira/areal/fornecedor → usina, km")
@@ -87,10 +98,44 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(r.rotulo for r in refs) if refs else "Nenhuma referência no banco.")
         return 0
     if a.cmd == "baixar":
-        print(f"Baixando {a.url or url_sicro(a.uf, a.ano, a.mes)}")
+        print(f"Baixando {a.url or descobrir_url(a.uf, a.ano, a.mes)}")
         ref = banco.baixar_e_importar(a.uf, a.ano, a.mes, url=a.url, progresso=_progresso, aviso=print)
         print(f"\nReferência {ref.rotulo} importada em {banco.caminho}")
         return 0
+    if a.cmd == "baixar-todas":
+        falhas = []
+        existentes = set(banco.referencias())
+        for uf in a.ufs or sorted(ESTADOS):
+            ref = Referencia(uf, a.ano, a.mes)
+            if ref in existentes:
+                print(f"{ref.rotulo}: já está no banco")
+            else:
+                for tentativa in range(1, a.tentativas + 1):
+                    try:
+                        inicio = time.time()
+                        banco.baixar_e_importar(uf, a.ano, a.mes, manter_arquivo=False)
+                        print(f"{ref.rotulo}: importada ({time.time() - inicio:.0f} s)", flush=True)
+                        break
+                    except ReferenciaIndisponivel as e:
+                        if "não encontrada" in str(e) or tentativa == a.tentativas:
+                            print(f"{ref.rotulo}: FALHOU – {e}", flush=True)
+                            falhas.append(uf)
+                            break
+                        print(f"{ref.rotulo}: tentativa {tentativa} falhou ({e}); repetindo...", flush=True)
+                        time.sleep(5)
+                    except Exception as e:  # noqa: BLE001
+                        print(f"{ref.rotulo}: FALHOU – {e.__class__.__name__}: {e}", flush=True)
+                        falhas.append(uf)
+                        break
+            if not a.sem_exportar and ref in banco.referencias():
+                try:
+                    banco.exportar_referencia(ref, DIR_EMBUTIDOS / f"{uf.lower()}-{a.mes:02d}-{a.ano}.db")
+                except OSError as e:
+                    print(f"{ref.rotulo}: não consegui gravar em dados_web/ ({e}). Feche o servidor local e rode "
+                          f"python -m pavcusto exportar-web --uf {uf} --ano {a.ano} --mes {a.mes}", flush=True)
+                    falhas.append(uf)
+        print(f"\nConcluído. Falhas: {', '.join(falhas) or 'nenhuma'}")
+        return 1 if falhas else 0
     if a.cmd == "exportar-web":
         ref = Referencia(a.uf, a.ano, a.mes)
         if ref not in banco.referencias():
@@ -115,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         cod, _, val = item.partition("=")
         precos[cod.strip().upper()] = _float_br(val)
     p = Parametros(largura_m=a.largura, origem_agregado=a.origem, faixa_ca=a.faixa, densidade_ca=a.densidade,
+                   densidade_brita=a.densidade_brita, densidade_solo=a.densidade_solo,
                    imprimacao=a.imprimacao, dmt_mistura_km=a.dmt_mistura, dmt_insumos_km=a.dmt_insumos,
                    tipo_rodovia=a.rodovia, precos_ligante=precos, bdi_pct=a.bdi,
                    incluir_regularizacao=not a.sem_regularizacao)

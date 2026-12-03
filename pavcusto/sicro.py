@@ -14,9 +14,11 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 import unicodedata
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator
@@ -67,6 +69,9 @@ MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho",
          "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
 # O SICRO é publicado trimestralmente: janeiro, abril, julho e outubro.
 MESES_SICRO = (1, 4, 7, 10)
+# Transporte com caminhão basculante de 10 m³ (t·km), por tipo de via: usado quando o serviço
+# não traz momento de transporte próprio para o material.
+TKM_PADRAO = {"LN": "5914359", "RP": "5914374", "P": "5914389"}
 
 RAIZ = Path(__file__).resolve().parent.parent
 # No Vercel o disco do projeto é somente leitura: dados baixados vão para /tmp.
@@ -157,20 +162,49 @@ def _texto(valor) -> str:
 
 # --------------------------------------------------------------------------- download
 
+def pasta_sicro(uf: str, ano: int, mes: int) -> str:
+    regiao, nome, _ = ESTADOS[uf.upper()]
+    return f"{BASE_URL}/{regiao}/{nome}/{ano}/{MESES_URL[mes - 1]}"
+
+
+def descobrir_url(uf: str, ano: int, mes: int) -> str:
+    """Procura na página da pasta do mês o arquivo da referência.
+
+    Até 2025 os relatórios eram publicados em .zip; depois em .7z. Alguns meses
+    têm uma versão "revisado", que é preferida. Se a página não puder ser lida,
+    devolve o endereço no padrão atual (url_sicro).
+    """
+    padrao = re.compile(rf'href="([^"]*/{uf.lower()}-{mes:02d}-{ano}[^"/]*\.(?:7z|zip))(?:/view)?"', re.I)
+    try:
+        r = requests.get(pasta_sicro(uf, ano, mes), timeout=(10, 30), headers=CABECALHOS)
+        if r.status_code == 200:
+            links = list(dict.fromkeys(padrao.findall(r.text)))
+            if links:
+                links.sort(key=lambda u: ("revisad" not in u.lower(), not u.lower().endswith(".7z")))
+                link = links[0]
+                return link if link.startswith("http") else "https://www.gov.br" + link
+    except requests.RequestException:
+        pass
+    return url_sicro(uf, ano, mes)
+
+
+CABECALHOS = {"User-Agent": "Mozilla/5.0 (pavcusto)"}
+ASSINATURAS = {ASSINATURA_7Z: ".7z", b"PK\x03\x04": ".zip"}
+
+
 def baixar(uf: str, ano: int, mes: int, url: str | None = None, destino: Path | None = None,
            progresso: Callable[[int, int], None] | None = None) -> Path:
-    """Baixa o .7z da referência e devolve o caminho local."""
+    """Baixa o arquivo (.7z ou .zip) da referência e devolve o caminho local."""
     if not url and mes not in MESES_SICRO:
         raise ReferenciaIndisponivel(f"O SICRO é trimestral: escolha janeiro, abril, julho ou outubro "
                                      f"(foi pedido {MESES[mes - 1].lower()}).")
-    url = url or url_sicro(uf, ano, mes)
+    url = url or descobrir_url(uf, ano, mes)
     destino = Path(destino or DIR_DADOS / "brutos")
     destino.mkdir(parents=True, exist_ok=True)
-    arquivo = destino / f"{uf.lower()}-{mes:02d}-{ano}.7z"
-    parcial = arquivo.with_suffix(".7z.part")
+    base = destino / f"{uf.lower()}-{mes:02d}-{ano}"
+    parcial = base.with_suffix(".part")
     # (conexão, leitura): curto o bastante para falhar com mensagem antes do limite de 60 s do Vercel
-    with requests.get(url, stream=True, timeout=(10, 30),
-                      headers={"User-Agent": "Mozilla/5.0 (pavcusto)"}) as r:
+    with requests.get(url, stream=True, timeout=(10, 30), headers=CABECALHOS) as r:
         if r.status_code == 404:
             raise ReferenciaIndisponivel(
                 f"Referência {uf} {mes:02d}/{ano} não encontrada no portal do DNIT ({url}).")
@@ -189,11 +223,46 @@ def baixar(uf: str, ano: int, mes: int, url: str | None = None, destino: Path | 
             raise ReferenciaIndisponivel(f"O download do portal do DNIT foi interrompido ({e.__class__.__name__}). "
                                          "Tente novamente.") from e
     with open(parcial, "rb") as f:
-        if f.read(6) != ASSINATURA_7Z:
-            parcial.unlink(missing_ok=True)
-            raise ReferenciaIndisponivel(f"O endereço não devolveu um arquivo .7z: {url}")
+        inicio = f.read(6)
+    ext = next((e for assin, e in ASSINATURAS.items() if inicio.startswith(assin)), None)
+    if not ext:
+        parcial.unlink(missing_ok=True)
+        raise ReferenciaIndisponivel(f"O endereço não devolveu um arquivo .7z ou .zip: {url}")
+    arquivo = base.with_suffix(ext)
     parcial.replace(arquivo)
     return arquivo
+
+
+class _Pacote:
+    """Lista e extrai arquivos de um .7z ou de um .zip."""
+
+    def __init__(self, caminho: Path):
+        self.caminho = Path(caminho)
+        with open(self.caminho, "rb") as f:
+            self.zip = f.read(4) == b"PK\x03\x04"
+
+    def nomes(self) -> list[str]:
+        if self.zip:
+            with zipfile.ZipFile(self.caminho) as z:
+                return [i.filename for i in z.infolist() if not i.is_dir()]
+        with py7zr.SevenZipFile(self.caminho) as z:
+            return z.getnames()
+
+    def extrair(self, nomes: list[str], pasta: Path) -> dict[str, Path]:
+        """Extrai os arquivos pedidos para 'pasta' com nomes seguros; devolve {nome original: caminho}."""
+        saida = {n: Path(pasta) / f"arquivo_{i}.xlsx" for i, n in enumerate(nomes)}
+        if self.zip:
+            with zipfile.ZipFile(self.caminho) as z:
+                for n, destino in saida.items():
+                    with z.open(n) as origem, open(destino, "wb") as f:
+                        shutil.copyfileobj(origem, f)
+            return saida
+        bruto = Path(pasta) / "bruto"
+        with py7zr.SevenZipFile(self.caminho) as z:
+            z.extract(path=bruto, targets=nomes)
+        for n, destino in saida.items():
+            (bruto / n).replace(destino)
+        return saida
 
 
 # --------------------------------------------------------------------------- leitura das planilhas
@@ -288,13 +357,47 @@ class BancoSICRO:
         destino = Path(destino)
         destino.parent.mkdir(parents=True, exist_ok=True)
         destino.unlink(missing_ok=True)
+        # Só o necessário para orçar pavimento: serviços 4011xxx, as atividades auxiliares que eles
+        # usam (em qualquer nível) e as composições de transporte (t·km) citadas.
+        k = ref.chave
+        manter = {r[0] for r in self.con.execute(
+            "SELECT codigo FROM composicoes WHERE uf=? AND ano=? AND mes=? AND codigo LIKE '4011%'", k)}
+        fila = list(manter)
+        while fila:
+            atual = fila.pop()
+            for (aux,) in self.con.execute("SELECT codigo FROM comp_auxiliares WHERE uf=? AND ano=? AND mes=? "
+                                           "AND composicao=?", k + (atual,)):
+                if aux not in manter:
+                    manter.add(aux)
+                    fila.append(aux)
+        tkm = set()
+        for linha in self.con.execute("SELECT composicao, cod_ln, cod_rp, cod_p FROM comp_transportes "
+                                      "WHERE uf=? AND ano=? AND mes=?", k):
+            if linha[0] in manter:
+                tkm.update(c for c in linha[1:] if c)
+        tkm.update(TKM_PADRAO.values())
+        materiais = {r[0] for r in self.con.execute(
+            "SELECT DISTINCT codigo, composicao FROM comp_materiais WHERE uf=? AND ano=? AND mes=?", k)
+            if r[1] in manter}
+
         out = sqlite3.connect(destino)
         out.executescript(ESQUEMA)
+        out.execute("CREATE TEMP TABLE manter(codigo TEXT PRIMARY KEY)")
+        out.executemany("INSERT OR IGNORE INTO manter VALUES (?)", [(c,) for c in manter])
+        out.execute("CREATE TEMP TABLE manter_comp(codigo TEXT PRIMARY KEY)")
+        out.executemany("INSERT OR IGNORE INTO manter_comp VALUES (?)", [(c,) for c in manter | tkm])
+        out.execute("CREATE TEMP TABLE manter_mat(codigo TEXT PRIMARY KEY)")
+        out.executemany("INSERT OR IGNORE INTO manter_mat VALUES (?)", [(c,) for c in materiais])
         out.execute("ATTACH DATABASE ? AS orig", (str(self.caminho),))
-        for tabela in ("referencias", "composicoes", "materiais", "comp_materiais", "comp_auxiliares",
-                       "comp_transportes"):
-            out.execute(f"INSERT INTO {tabela} SELECT * FROM orig.{tabela} WHERE uf=? AND ano=? AND mes=?",
-                        ref.chave)
+        filtro = "uf=? AND ano=? AND mes=?"
+        out.execute(f"INSERT INTO referencias SELECT * FROM orig.referencias WHERE {filtro}", k)
+        out.execute(f"INSERT INTO composicoes SELECT * FROM orig.composicoes WHERE {filtro} "
+                    "AND codigo IN (SELECT codigo FROM manter_comp)", k)
+        out.execute(f"INSERT INTO materiais SELECT * FROM orig.materiais WHERE {filtro} "
+                    "AND codigo IN (SELECT codigo FROM manter_mat)", k)
+        for tabela in ("comp_materiais", "comp_auxiliares", "comp_transportes"):
+            out.execute(f"INSERT INTO {tabela} SELECT * FROM orig.{tabela} WHERE {filtro} "
+                        "AND composicao IN (SELECT codigo FROM manter)", k)
         out.execute("UPDATE referencias SET arquivo=''")
         out.commit()
         out.execute("DETACH DATABASE orig")
@@ -305,12 +408,12 @@ class BancoSICRO:
     # ----------------------------------------------------------- importação
     def importar(self, arquivo_7z: Path | str, uf: str, ano: int, mes: int, url: str | None = None,
                  analitico: bool = True, aviso: Callable[[str], None] | None = None) -> Referencia:
-        """Importa um .7z do SICRO (baixado ou local) para o banco."""
+        """Importa um .7z ou .zip do SICRO (baixado ou local) para o banco."""
         aviso = aviso or (lambda _m: None)
         ref = Referencia(uf.upper(), int(ano), int(mes))
         arquivo_7z = Path(arquivo_7z)
-        with py7zr.SevenZipFile(arquivo_7z) as z:
-            nomes = z.getnames()
+        pacote = _Pacote(arquivo_7z)
+        nomes = pacote.nomes()
         alvo_comp = _localizar(nomes, "sint", "composi", excluir=("anal",))
         alvo_mat = _localizar(nomes, "sint", "materiais")
         alvo_anal = _localizar(nomes, "anal", "composi") if analitico else None
@@ -319,8 +422,9 @@ class BancoSICRO:
         alvos = [n for n in (alvo_comp, alvo_mat, alvo_anal) if n]
 
         with tempfile.TemporaryDirectory() as tmp:
-            with py7zr.SevenZipFile(arquivo_7z) as z:
-                z.extract(path=tmp, targets=alvos)
+            caminhos = pacote.extrair(alvos, Path(tmp))
+            alvo_comp, alvo_mat, alvo_anal = (caminhos.get(n) if n else None
+                                              for n in (alvo_comp, alvo_mat, alvo_anal))
             cur = self.con.cursor()
             for tabela in ("composicoes", "materiais", "comp_materiais", "comp_auxiliares",
                            "comp_transportes", "referencias"):
@@ -328,15 +432,15 @@ class BancoSICRO:
 
             aviso("Lendo o relatório sintético de composições...")
             cur.executemany("INSERT OR REPLACE INTO composicoes VALUES (?,?,?,?,?,?,?)",
-                            (ref.chave + t for t in _ler_sintetico(Path(tmp) / alvo_comp)))
+                            (ref.chave + t for t in _ler_sintetico(alvo_comp)))
             if alvo_mat:
                 aviso("Lendo o relatório sintético de materiais...")
                 cur.executemany("INSERT OR REPLACE INTO materiais VALUES (?,?,?,?,?,?,?)",
-                                (ref.chave + t for t in _ler_sintetico(Path(tmp) / alvo_mat)))
+                                (ref.chave + t for t in _ler_sintetico(alvo_mat)))
             if alvo_anal:
                 aviso("Lendo o relatório analítico de composições (pode levar 1–2 minutos)...")
                 lotes: dict[str, list] = {"comp_materiais": [], "comp_auxiliares": [], "comp_transportes": []}
-                for tabela, comp, valores in _ler_analitico(Path(tmp) / alvo_anal):
+                for tabela, comp, valores in _ler_analitico(alvo_anal):
                     lotes[tabela].append(ref.chave + (comp,) + valores)
                 for tabela, linhas in lotes.items():
                     marcas = ",".join("?" * (len(linhas[0]) if linhas else 1))
@@ -349,13 +453,15 @@ class BancoSICRO:
 
     def baixar_e_importar(self, uf: str, ano: int, mes: int, url: str | None = None,
                           progresso: Callable[[int, int], None] | None = None,
-                          aviso: Callable[[str], None] | None = None) -> Referencia:
-        url = url or url_sicro(uf, ano, mes)
+                          aviso: Callable[[str], None] | None = None, manter_arquivo: bool = True) -> Referencia:
+        if not url and mes not in MESES_SICRO:
+            raise ReferenciaIndisponivel("O SICRO é trimestral: escolha janeiro, abril, julho ou outubro.")
+        url = url or descobrir_url(uf, ano, mes)
         arquivo = baixar(uf, ano, mes, url=url, destino=self.caminho.parent / "brutos", progresso=progresso)
         try:
             return self.importar(arquivo, uf, ano, mes, url=url, aviso=aviso)
         finally:
-            if os.environ.get("VERCEL"):
+            if not manter_arquivo or os.environ.get("VERCEL"):
                 arquivo.unlink(missing_ok=True)
 
     # ----------------------------------------------------------- consultas
